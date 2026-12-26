@@ -1,0 +1,14 @@
+/private/
+/build/
+/home/
+/sdk/
+/temp/
+/tools/
+/tests/
+/app/editor/node_modules/
+*.p12
+*.jks
+*.dpapi
+*.keystore
+*.apk
+*.idsig

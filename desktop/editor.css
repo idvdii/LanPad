@@ -1,0 +1,15 @@
+#blocktools{display:flex;align-items:center;gap:2px;margin-right:auto}
+#docbar{flex-wrap:wrap}
+#docbar #blocktools button{color:#215e57;gap:5px;font-weight:500}
+#docbar #blocktools button:hover{background:#e8f4ee}
+#sheet .ql-editor{font-size:16px;line-height:1.8}
+#sheet .ql-editor .attachment img{max-width:100%;object-fit:contain;vertical-align:middle;margin:10px 0;cursor:zoom-in}
+#sheet .ql-editor h1,#sheet .ql-editor h2,#sheet .ql-editor h3{font-weight:650;line-height:1.44;color:#1d2b3d;margin:14px 0 6px;white-space:pre-wrap}
+#sheet .ql-editor .lp-grid{display:block;width:100%;clear:both}
+#sheet .ql-toolbar{border-radius:4px;line-height:1.6}
+#paper #menu{max-height:min(390px,50vh);padding:7px}
+#menu button{gap:10px}#menu button.active{background:#ebf3ff;color:#1d58bb}
+.doc-outline{display:flex;flex-direction:column;max-height:58vh;overflow:auto}
+.doc-outline button{border:0;text-align:left;justify-content:flex-start;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;min-height:40px}
+.ql-editor .ql-code-block-container{font-size:14px;padding:14px 18px;border-radius:8px}
+@media(max-width:840px){#blocktools{flex-basis:100%}#docbar{gap:2px}}

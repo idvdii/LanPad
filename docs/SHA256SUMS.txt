@@ -1,0 +1,7 @@
+eba01bf56ee8698885c897c4396d1dc6d6ef4e66599dd9dba45cc0a811dba447  LanPad-5.5.0-Android.apk
+12084b2522f696c3f28d92f42d9a65d2350a7bf435359445f83bcffe805b082f  LanPad-5.5.0-Windows-x64.zip
+26ddf964e5de040b0f73e1882b88f41ce3369b5e07975426be47cd0d0d2cb6ff  LanPad-5.5.0-Mac-arm64.zip
+854896a87dec562bf934943daaae76c91a338602bc45b5e488e5f9f56dc8cc6b  LanPad-5.5.0-Mac-x64.zip
+bf8a85de2f4e95483ac1e7e23175eca5d1e5d1b132799fea369908e054a1ae93  LanPad-5.5.0-Guide-zh-CN.html
+2aa9035e27e018ad3ff91ce969c7f576c01cf26a774221d5eb6047f757ddad5b  LanPad-5.5.0-Android-source.zip
+5c4aa91a0af60624f1c118ea0dd1aadcb60532961d91e1dadb415720a9e83bb0  LanPad-5.5.0-Desktop-source.zip

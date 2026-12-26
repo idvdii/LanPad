@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>同桌 · LanPad 5.5.0</title><link rel="stylesheet" href="/style.css">
+<body>
+<template id="logo"><div class="logo"><svg width="38" height="38" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#116a59"/><path d="M9 26V12h14v14H9Z" fill="none" stroke="#dbffad" stroke-width="3"/><path d="M17 29V16h14v13H17Z" fill="none" stroke="white" stroke-width="3"/></svg>同桌 <small>LanPad</small></div></template>
+<section id="gate"><article><header></header><div id="entry">正在连接…</div></article></section>
+<main hidden><aside><header></header>
+<div id="side">
+<div class="label">共享空间<div id="controls"><button id="add" title="共享本机文件夹"><i data-lucide="folder-plus"></i></button><button id="pair" title="连接其他设备"><i data-lucide="network"></i></button></div></div>
+<div id="roots"></div>
+<div class="label">协作空间<button id="new" title="新建文档"><i data-lucide="plus"></i></button></div>
+<select id="device" title="切换协作设备"></select>
+<button id="note"><i data-lucide="notebook-pen"></i>实时文本</button>
+<input id="finddoc" placeholder="搜索文档" type="search"><div id="docs"></div></div>
+<button id="settings"><i data-lucide="radio"></i><span id="space"></span><i data-lucide="chevrons-up-down"></i></button></aside>
+<section class="workspace"><div class="top"><b id="crumb"></b><span id="secure"></span><span id="state"></span><span id="count"></span><button id="share"><i data-lucide="users"></i>连接信息</button></div>
+<section id="browser"><div class="row"><h1 id="folderName">共享文件</h1><button id="autoCrypt" hidden>自动加密 · 关</button><button id="vault" title="文件加密与解密"><i data-lucide="lock-keyhole"></i>加解密</button><button id="mkdir"><i data-lucide="folder-plus"></i>新建文件夹</button><button class="primary" id="upload"><i data-lucide="upload"></i>上传文件</button><input type="file" multiple hidden id="pick"></div>
+<div class="row"><div id="trail"></div><input type="search" placeholder="搜索当前目录" id="search"><div id="views"><button id="tiles" title="图标模式"><i data-lucide="layout-grid"></i></button><button id="rows" title="列表模式"><i data-lucide="list"></i></button></div><button id="refresh" title="刷新"><i data-lucide="refresh-cw"></i></button></div>
+<div id="drop"><i data-lucide="cloud-upload"></i><span>拖放文件到这里，或 <strong>点击选择</strong></span></div>
+<div class="grid head"><span>名称</span><span>大小</span><span>修改时间</span><span>操作</span></div><div id="list"></div></section>
+<section id="writing" hidden>
+<div id="docbar"><div id="blocktools"><button id="outline" title="标题目录"><i data-lucide="list-tree"></i>目录</button><button id="tableTool" title="插入表格"><i data-lucide="table-2"></i>表格</button><button id="calloutTool" title="插入高亮块"><i data-lucide="lightbulb"></i>高亮块</button></div><button id="read"><i data-lucide="pencil"></i>编辑中</button><button id="pinDoc" title="置顶"><i data-lucide="pin"></i></button><button id="copy" title="复制全文"><i data-lucide="copy"></i></button><button id="export" title="导出"><i data-lucide="download"></i>导出</button></div>
+<input id="title" maxlength="100" placeholder="请输入标题"><div id="byline"></div>
+<div id="paper"><button id="insert" title="插入内容"><i data-lucide="plus"></i></button><div id="sheet"></div><div id="menu" hidden></div></div>
+<input id="attachment" type="file" hidden multiple>
+<div id="templates"><div class="row"><input id="filter" placeholder="搜索文档模板"><button id="hideTpl">隐藏模板</button></div><div id="cards"></div></div><p id="words"></p>
+</section></section></main>
+<dialog id="viewer"><div class="row"><b id="filename"></b><button id="saveFile">下载</button><button id="dismiss">关闭</button></div><div id="screen"></div><div class="row" id="arrows"><button id="prev">← 上一个</button><span id="counter"></span><button id="next">下一个 →</button></div></dialog>
+<dialog id="modal"><div id="detail"></div><button id="close">关闭</button></dialog><div id="toast" hidden></div><script src="/app.js"></script></body></html>

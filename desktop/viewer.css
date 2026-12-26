@@ -1,0 +1,30 @@
+#viewer[open]{height:94vh;width:min(96vw,1540px);max-width:none;overflow:hidden;display:flex;flex-direction:column;gap:12px;padding:13px 17px}
+#viewer #screen{position:relative;display:flex;flex:1;min-height:0;width:100%;align-items:center;justify-content:center;margin:0;overflow:hidden;border-radius:8px}
+#viewer #screen>.pv-photo,#viewer #screen>video{width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;touch-action:none}
+#viewer #screen>audio{width:min(85%,620px)}
+#viewer #screen iframe{width:100%;height:100%;border:0}
+#viewer .pv-actions{display:flex;gap:4px}#viewer .pv-actions button{min-width:36px;padding:7px}
+#viewer.file-view{background:#fafbfd;color:#1a3744}
+#viewer.file-view button{background:#edf3f3;color:#18584f}
+#viewer.file-view button:hover{background:#dcefeb}
+#viewer.file-view #screen{background:#eef2f5}
+#viewer.file-view #screen p{color:inherit}
+#viewer.file-view #screen img{width:auto;height:auto;max-width:100%}
+#viewer.file-view #screen .pv-slide img{width:100%;height:100%}
+#viewer.file-view #saveFile{background:#14695b;color:white}
+#viewer .pv-format{font-size:13px;opacity:.7;white-space:nowrap}
+#viewer .pv-feedback{font-size:16px;color:inherit;padding:24px;line-height:1.55}
+#viewer .pv-root button{min-height:36px;padding:6px 14px;border:0}
+.lp-entry-dialog{padding:22px;border:1px solid #dfe9e5;border-radius:17px;background:white;max-width:94vw;width:360px;color:#1d3741}
+.lp-entry-dialog::backdrop{background:#142f3b60}
+.lp-entry-dialog form h3{margin:0 0 16px}.lp-entry-dialog form input{width:100%}
+.lp-entry-dialog form .row{display:flex;justify-content:flex-end;margin:18px 0 0;gap:9px}
+#list.tiles .name:has(.lp-file-stamp)>svg{display:none}
+#list.tiles .name .lp-file-stamp{width:100%;height:120px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;position:absolute;top:0;left:0;background:#f2f6f9;color:#627993}
+.lp-file-stamp strong{display:grid;place-items:center;font:700 17px/1 system-ui;height:52px;width:43px;border-radius:6px;background:white;border:1px solid #cbd9e8;box-shadow:0 3px 8px #294c6e0d}
+.lp-file-stamp small{font-size:11px;font-weight:500}
+#list.tiles .name .lp-file-stamp.word,#list.tiles .name .lp-file-stamp.markdown{color:#2e64be;background:#edf4ff}
+#list.tiles .name .lp-file-stamp.sheet{color:#1a7459;background:#eef8f2}
+#list.tiles .name .lp-file-stamp.slides{color:#be5f21;background:#fdf4e9}
+#list.tiles .name .lp-file-stamp.pdf{color:#b3463e;background:#fff0ee}
+@media(max-width:620px){#viewer .pv-format{display:none}#viewer[open]{padding:9px 6px}#viewer .row{gap:5px}#viewer button{padding:8px}#viewer .pv-actions{gap:2px}}

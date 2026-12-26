@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.jar binary
+*.ttf binary
+*.woff2 binary
+*.zip binary
+*.apk binary
+# Preserve already compiled offline assets from the signed APK.
+android/app/assets/* -text

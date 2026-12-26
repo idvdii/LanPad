@@ -1,0 +1,23 @@
+<resources>
+ <style name="App" parent="android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:fontFamily">sans</item>
+  <item name="android:windowBackground">#F5F8F7</item>
+  <item name="android:colorAccent">#087562</item>
+  <item name="android:colorPrimary">#106754</item>
+  <item name="android:windowLightStatusBar">true</item>
+  <item name="android:windowLightNavigationBar">true</item>
+  <item name="android:statusBarColor">#F5F8F7</item>
+  <item name="android:navigationBarColor">#FFFFFF</item>
+  <item name="android:windowActionModeOverlay">true</item>
+  <item name="android:windowNoTitle">true</item>
+  <item name="android:forceDarkAllowed">false</item>
+ </style>
+ <style name="Scanner" parent="App">
+  <item name="android:windowLightStatusBar">false</item>
+  <item name="android:windowLightNavigationBar">false</item>
+  <item name="android:windowBackground">#0E201E</item>
+  <item name="android:statusBarColor">#0E201E</item>
+  <item name="android:navigationBarColor">#0E201E</item>
+ </style>
+ <color name="brand">#116A59</color>
+</resources>

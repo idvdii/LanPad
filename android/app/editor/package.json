@@ -1,0 +1,17 @@
+{
+  "name": "lanpad-phone-editor",
+  "private": true,
+  "version": "5.5.0",
+  "scripts": { "build": "node bundle.cjs" },
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "cfb": "1.2.2",
+    "dompurify": "3.5.1",
+    "fflate": "0.8.2",
+    "marked": "12.0.2",
+    "lucide": "1.91.0",
+    "quill": "2.0.3",
+    "yjs": "13.6.33",
+    "y-quill": "1.0.0"
+  }
+}
