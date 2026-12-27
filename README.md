@@ -1,14 +1,29 @@
 # 同桌 LanPad · 5.6.0-rc.4
 
-两端打开同桌，在「附近的设备」找到对方，点「连接」。对方核对两边的六位数字并确认。电脑和安卓手机之间、两台电脑之间、两部安卓手机之间都可以这样连接。传文件时再选择文件夹。手机扫码入口保留。
+同桌让电脑和安卓手机在局域网内共享文件、预览内容，一起编辑文档。这次可以**先连接，再决定共享什么**。两部安卓手机也能直接互传文件。
 
-[使用说明](docs/使用说明.md) · [本轮互连报告](docs/附近设备互连.md) · [电脑互连实测](docs/局域网电脑连接.md) · [手机扫码优化](docs/首次连接优化.md) · [首轮质检报告](docs/质检报告.md) · [逐文件修改索引](docs/修改索引.md) · [更新记录](CHANGELOG.md) · [验证记录](docs/验证记录.md)
+**[下载 5.6.0-rc.4 候选版](https://github.com/idvdii/LanPad/releases/tag/v5.6.0-rc.4)**　·　[查看更新日志](CHANGELOG.md)　·　[打开使用说明](docs/使用说明.md)　·　[下载 5.5.0 稳定版](https://github.com/idvdii/LanPad/releases/tag/v5.5.0)
 
-![首页自动列出附近的电脑和安卓手机，选择目标后点连接](docs/images/devices-home.png)
+## 选择试用包
+
+| 设备 | 下载 | 使用方法 |
+| --- | --- | --- |
+| Windows 64 位 | [Windows x64 ZIP](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-Windows-x64.zip) | 退出旧版，完整解压到新目录，双击 `同桌.exe` |
+| 安卓手机 | [同桌试用 APK](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-Android-preview.apk) | Android 8 及以上可安装，与正式版并存。免扫码互连需要 Android 12 及以上 |
+| Mac，苹果芯片 | [Mac arm64 ZIP](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-Mac-arm64.zip) | macOS 13 及以上，用系统归档工具解压 |
+| Mac，Intel 芯片 | [Mac x64 ZIP](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-Mac-x64.zip) | macOS 13 及以上，用系统归档工具解压 |
+
+[离线首次连接指南](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-Guide-zh-CN.html)　·　[完整源码 ZIP](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-Full-source.zip)　·　[SHA-256 校验清单](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-SHA256SUMS.txt)
+
+> **电脑升级前请先备份。** 退出旧版，分别备份共享目录与用户主目录下的 `.lanpad`。新版沿用该工作区，请勿同时启动两个版本。详见[备份和找回内容](docs/使用说明.md#备份和找回内容)。
+>
+> 桌面包未做发布者代码签名。Mac 包未公证，尚未在 Mac 上运行，系统可能阻止打开。安卓使用独立包名和测试签名。
+
+![同桌首页显示附近设备，选择对方后点连接](docs/images/devices-home.png)
 
 ## 第一次试用
 
-这是在 5.5.0 完整源码上修订的本地候选版，未发布到 GitHub。建议先用只含样例的文件夹。电脑端会继续使用当前用户的 `.lanpad` 目录。已有资料请先退出旧版并按[备份说明](docs/使用说明.md#备份和找回内容)保留副本。
+建议两端都使用 rc.4，先用只含样例的文件夹测试。免扫码连接需处在允许相互访问的同一私有 IPv4 子网。
 
 ### 不扫码，直接连接
 
@@ -30,12 +45,14 @@
 
 - 两台设备需能直接互访。使用地址或扫码可以跳过自动发现，无法解决网络隔离。共享期间请保持两端同桌运行。手机间支持查看和下载，上传到可写目录与实时协作需要电脑端。
 - 可以预览常见文本、图片、视频、PDF 和 Office 文件。Office 文件不直接参与实时编辑，复杂格式可能显示不完整。同桌协作文档另行保存。
-- 安卓最低 API 26。试用 APK 的包名为 `cn.lanpad.mobile.preview`，使用测试签名，可与正式应用并存。Windows 包未做代码签名。两个 Mac 架构的试用包仅做结构检查，未实机运行、开发者签名或公证。
-- 本次未沿用旧发布包的下载地址或签名。校验新交付物请使用交付目录内的 `SHA256SUMS.txt`。[5.5.0 校验清单](docs/SHA256SUMS-5.5.0.txt)只供历史比对。
+- 安卓试用包名为 `cn.lanpad.mobile.preview`，与正式版分别管理配置。手机互连最长 120 分钟，断开后需要重新选择要共享的目录。
+- 两台电脑不在同一网段时，可尝试[跨网段配对](docs/使用说明.md#连接方式)。还需一端能够主动访问另一端。
 
-## 源码与开发
+## 测试和开发
 
-交付目录的「首次连接指南.html」可离线放大和打印。使用完整源码时，可按[指南生成方法](desktop/tests/README.md#10-离线首次连接指南)重新生成。
+[验证记录](docs/验证记录.md) · [手机互连实测](docs/附近设备互连.md) · [电脑互连实测](docs/局域网电脑连接.md) · [扫码与审批](docs/首次连接优化.md) · [逐文件修改索引](docs/修改索引.md)
+
+[离线指南](https://github.com/idvdii/LanPad/releases/download/v5.6.0-rc.4/LanPad-5.6.0-rc.4-Guide-zh-CN.html)包含 5 条连接路线和 27 个操作画面，可放大、打印，也可[从源码生成](desktop/tests/README.md#10-离线首次连接指南)。[5.5.0 校验清单](docs/SHA256SUMS-5.5.0.txt)只供历史比对。
 
 | 入口 | 内容 |
 | --- | --- |
