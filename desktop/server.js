@@ -1,10 +1,35 @@
-const http=require('node:http'),fs=require('node:fs'),p=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),cp=require('node:child_process'),{pipeline}=require('node:stream/promises'),{WebSocketServer}=require('ws'),Y=require('yjs')
+const http=require('node:http'),fs=require('node:fs'),p=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),cp=require('node:child_process'),{pipeline}=require('node:stream/promises'),{WebSocketServer}=require('ws')
 const assets=require('./assets.json'),random=()=>crypto.randomBytes(24).toString('hex'),admin=random(),key=random(),room=random().slice(0,32)+random().slice(0,32)+'.yjs'
-let root,db,file,port=17652,dirty=false
+const openStore=require('./document-store')
+let root,store,port=17652,stopping=null
 const testDirs=process.env.LANPAD_TEST?JSON.parse(process.env.LANPAD_QUEUE||"[]"):[]
-const clients=new Set(),attempts=new Map()
+// Exercise both HTTP and HTTPS locally without opening the host to the LAN.
+// Packaged window tests use the second flag because Electron strips LANPAD_TEST.
+const loopbackOnly=!!process.env.LANPAD_TEST||process.env.LANPAD_LOOPBACK_ONLY==='1'
+const bindAddress=loopbackOnly?'127.0.0.1':'0.0.0.0'
+// The Android emulator reaches the host's loopback listener via this alias.
+const emulator=loopbackOnly&&process.env.LANPAD_ANDROID_EMULATOR==='1'
+const attempts=new Map()
+const channel=require('./document-channel')({
+ active:user=>!stopping&&(user.owner||getBack(user)===user),denied,budget,revoke
+})
+const {clients,sendAll,acknowledge}=channel
 const isVirtualAdapter=require('./network-adapter')
+const nearby=require('./nearby')
+const {nearbyLabel,validAlias}=require('./nearby-label')
+const admitPrompt=nearby.promptBudget()
+const phones=require('./phone-invites')({random,preflight,loginFailure,revoke,approvalChanged})
+const waitingPanels=new Set(),askingNearby=new Set()
+// Public discovery IDs only suppress duplicates. They never establish
+// identity or authorize access. Both peers still review the TLS comparison.
+function nearbyConnected(fp){
+ return [...peers.values(),...sessions.values()].some(x=>x.nearbyPeer===fp)
+}
+const platform=process.platform==='win32'?'Windows':'Mac'
+let nearVersion=0
+const directoryReader=require('./directory-reader')
 function interfaces(){
+ if(loopbackOnly)return [{ip:emulator?'10.0.2.2':'127.0.0.1',virtual:false}]
  const rows=[]
  for(const [name,items] of Object.entries(os.networkInterfaces())){
   for(const x of items)if(x.family==='IPv4'&&!x.internal&&privateIP(x.address)){
@@ -25,18 +50,29 @@ function endpoints(){
 }
 function privateIP(ip){return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1$)/.test(ip)}
 const local=r=>!backs.has(r)&&!r.socket.encrypted&&r.socket.remoteAddress==='127.0.0.1'&&r.headers.host==='127.0.0.1:'+localPort
-const trusted=r=>local(r)||r.socket.encrypted&&privateIP(r.socket.remoteAddress)&&['127.0.0.1',...addresses()].some(ip=>r.headers.host===ip+':'+port)
+// Validate the endpoint of this exact connection; scanning every network
+// adapter on each media chunk is both unnecessary and costly on Windows.
+const trusted=r=>local(r)||r.socket.encrypted&&privateIP(r.socket.remoteAddress)&&privateIP(r.socket.localAddress)&&(
+ r.headers.host===r.socket.localAddress+':'+port||
+ emulator&&r.socket.localAddress==='127.0.0.1'&&r.headers.host==='10.0.2.2:'+port
+)
 const check=(test,msg='无法访问')=>{if(!test)throw Error(msg)}
 const peers=new Map(),folders=new Map(),{WebSocket}=require('ws')
 const tls=require('node:tls'),https=require('node:https')
 const sessions=new Map(),pending=new Map(),defaults=new Map(),audit=[],blocks=new Map()
 const configDir=p.join(os.homedir(),'.lanpad'),configFile=p.join(configDir,'settings.json')
-const config={approval:true,minutes:120,limit:65536}
-function settings(a,m,l){
+const config={approval:true,minutes:120,limit:65536,nearby:true,alias:''}
+function settings(a,m,l,allow=config.nearby){
  check(typeof a==='boolean'&&[15,30,60,120,480].includes(m)&&[50,250,1024,5120,16384,65536,131072].includes(l),'设置无效')
- return {approval:a,minutes:m,limit:l}
+ return {approval:a,minutes:m,limit:l,nearby:allow!==false,alias:config.alias}
 }
-try{const v=JSON.parse(fs.readFileSync(configFile));Object.assign(config,settings(v.approval,v.minutes,v.limit))}catch{}
+let nearbyPreference=false
+try{
+ const v=JSON.parse(fs.readFileSync(configFile))
+ Object.assign(config,settings(v.approval,v.minutes,v.limit,v.nearby))
+ if(validAlias(v.alias))config.alias=v.alias
+ nearbyPreference=typeof v.nearby==='boolean'
+}catch{}
 let fingerprint='',pin='',localPort=0
 const hiddenFile=p.join(configDir,'discovery.off')
 let visible=!fs.existsSync(hiddenFile),discover
@@ -44,23 +80,19 @@ const lockFile=p.join(configDir,'sharing.lock')
 let locked=fs.existsSync(lockFile),epoch=0
 const outgoing=new Set()
 const cross=require('./cross-link')(configDir,
- ()=>({enabled:visible&&!locked,urls:endpoints(),fp:fingerprint,ready:!!root}),()=>{
+ ()=>({enabled:!loopbackOnly&&visible&&!locked,urls:endpoints(),fp:fingerprint,ready:!!root}),()=>{
   for(const q of pending.values())if(q.method==='cross')q.finish(false)
   for(const s of sessions.values())if(s.method==='cross'||s.cross)revoke(s,'解除跨网段配对')
+  for(const [id,peer] of peers)if(peer.cross)disconnectPeer(id,peer,'解除跨网段配对')
  })
 function emergency(enable){
  if(enable){
- locked=true;epoch++;cross.reset()
+ locked=true;epoch++;cross.reset();clearNearby()
  for(const s of sessions.values())revoke(s,'紧急锁定')
  for(const q of pending.values())q.finish(false)
  for(const req of outgoing)req.destroy()
- for(const peer of peers.values()){
- if(peer.reverse){peer.h.destroy();continue}
- for(const c of peer.sockets)c.terminate()
- const req=https.request(peer.base+'/logout',{method:'POST',ca:peer.ca,agent:false,headers:{cookie:peer.cookie,origin:peer.base,'x-lanpad':'1'}},x=>x.resume()).on('error',()=>{})
- req.setTimeout(5000,()=>req.destroy());req.end()
- }
- peers.clear();defaults.clear()
+ for(const [id,peer] of peers)disconnectPeer(id,peer,'紧急锁定')
+ defaults.clear()
  log('紧急锁定，停止外部访问')
  fs.mkdirSync(configDir,{recursive:true,mode:0o700});fs.writeFileSync(lockFile,'locked',{mode:0o600})
  rotate()
@@ -90,8 +122,13 @@ function closeStreams(s,id){
  abortStages(s,id)
  for(const x of s.streams)if(!id||x.id===id)x.res.destroy()
 }
+function stopWrites(s,id){
+ abortStages(s,id)
+ for(const x of s.streams)if(x.id===id&&x.write)x.res.destroy()
+}
 function revoke(s,why){
  if(!s||s.owner||!sessions.delete(s.token))return
+ phones.disconnected(s)
  s.cut?.();log(why,s);closeStreams(s)
  for(const c of clients)if(c.user===s)c.terminate()
 }
@@ -102,8 +139,8 @@ function denied(s){
  log('权限不足，拒绝访问',s)
  if(s.denials.length>=5)revoke(s,'连续越权，自动断开')
 }
-function track(s,res,id){
- const item={id,res};s.streams.add(item);res.once('close',()=>s.streams.delete(item))
+function track(s,res,id,attachment,write){
+ const item={id,res,attachment,write};s.streams.add(item);res.once('close',()=>s.streams.delete(item))
 }
 function detachFolder(id){
  check(folders.delete(id));defaults.delete(id)
@@ -116,7 +153,28 @@ try{
  const raw=JSON.parse(fs.readFileSync(codesFile))
  if(periods.includes(raw.ttl)&&typeof raw.auto==='boolean'&&(!raw.verifier||/^[a-f0-9]{32}:[a-f0-9]{64}$/.test(raw.verifier)))codes=raw
 }catch{}
+// Respect existing installations that disabled the temporary-code path.
+// An explicit setting thereafter controls nearby requests independently.
+if(!nearbyPreference&&!codes.auto)config.nearby=false
+function saveSettings(next){
+ fs.mkdirSync(configDir,{recursive:true,mode:0o700})
+ // Keep the previous visibility preferences intact if saving is interrupted.
+ const tmp=configFile+'.'+random().slice(0,10)
+ fs.writeFileSync(tmp,JSON.stringify(next),{mode:0o600,flag:'wx',flush:true})
+ fs.renameSync(tmp,configFile)
+ Object.assign(config,next)
+ nearbyPreference=true
+}
+function publicLabel(){return nearbyLabel(platform,fingerprint,config.alias)}
+function offeringNearby(){return visible&&config.nearby&&!locked&&!stopping}
+function clearNearby(){
+ nearVersion++
+ phones.clear()
+ discover?.clear?.()
+ for(const q of pending.values())if(q.method==='nearby')q.finish(false)
+}
 function storeCodes(next){
+ if(!nearbyPreference)saveSettings(config)
  fs.mkdirSync(configDir,{recursive:true,mode:0o700})
  const tmp=codesFile+'.'+random().slice(0,10)
  fs.writeFileSync(tmp,JSON.stringify(next),{mode:0o600,flag:'wx',flush:true})
@@ -142,7 +200,7 @@ function codeStatus(){
  return {auto:codes.auto,ttl:codes.ttl,custom:!!codes.verifier,deadline,pin}
 }
 function rotate(){
- cross.forget()
+ clearNearby();cross.forget()
  storeCodes({...codes,auto:true,verifier:null})
  renew()
  for(const s of sessions.values())revoke(s,'重置连接码，已断开')
@@ -183,22 +241,33 @@ async function authenticate(r){
 }
 function fresh(login){
  if(locked)return false
+ if(login.method==='nearby')return (login.returning||offeringNearby())&&login.version===nearVersion&&login.host===fingerprint
  if(login.method==='cross')return cross.current(login.version)
  return login.method==='auto'?pin===login.version&&Date.now()<deadline:codes.verifier===login.version
 }
 function summary(){
- const describe=s=>({method:s.method,id:s.id,ip:s.ip,name:s.name,docs:s.docs,expire:s.expire,rights:Object.fromEntries(s.acl)})
- return {cross:cross.state(),incoming:[...peers].filter(([,p])=>p.reverse).map(([id,p])=>({id,addr:p.addr,grant:p.grant.id})),visible,locked,fingerprint,urls:endpoints(),codes:codeStatus(),config,defaults:Object.fromEntries(defaults),pending:[...pending.values()].map(describe),users:[...sessions.values()].map(describe),audit}
+ const describe=s=>({method:s.method,id:s.id,ip:s.ip,name:s.name,docs:s.docs,expire:s.expire,rights:Object.fromEntries(s.acl),...(s.mark?{mark:s.mark}:{}),...(s.phone?{phone:true}:{})})
+ const incoming=[...peers].filter(([,p])=>p.reverse&&sessions.has(p.grant.token)&&!phones.pending(p.grant))
+  .map(([id,p])=>({id,addr:p.addr,grant:p.grant.id,...(p.grant.phone?{phone:true}:{})}))
+ return {cross:cross.state(),incoming,visible,locked,fingerprint,urls:endpoints(),codes:codeStatus(),config,defaults:Object.fromEntries(defaults),pending:[...pending.values()].map(describe),users:[...sessions.values()].filter(s=>!phones.pending(s)).map(describe),audit}
 }
 function provision(s,rights,docs){
- check(rights&&typeof rights==='object'&&typeof docs==='boolean')
+ check(rights&&typeof rights==='object'&&!Array.isArray(rights)&&typeof docs==='boolean')
+ check(!docs||root,'请先共享文件夹，创建本机协作空间。')
  const next=new Map()
  for(const id of folders.keys()){
  const v=rights[id]||'-';check(['-','r','w'].includes(v))
  next.set(id,v)
- if(access(s,id)!==v)closeStreams(s,id)
  }
- if(s.docs!==docs){closeStreams(s);for(const c of clients)if(c.user===s)c.terminate()}
+ // Validate the entire selection before interrupting any in-progress work.
+ for(const [id,value] of next){
+  if(value==='-'&&access(s,id)!=='-')closeStreams(s,id)
+  if(value==='r'&&access(s,id)==='w')stopWrites(s,id)
+ }
+ if(s.docs!==docs){
+  if(!docs)for(const item of s.streams)if(item.attachment)item.res.destroy()
+  for(const c of clients)if(c.user===s&&!c.filesOnly)c.terminate()
+ }
  s.docs=docs;s.acl=next
  for(const c of clients)if(c.user===s&&c.readyState===1)c.send('folders')
 }
@@ -208,26 +277,41 @@ function control(get){
  const show=get('enabled')==='1'
  if(show)fs.rmSync(hiddenFile,{force:true})
  else{fs.mkdirSync(configDir,{recursive:true,mode:0o700});fs.writeFileSync(hiddenFile,'off',{mode:0o600})}
- visible=show;if(!show)cross.reset()
+ visible=show;if(!show){cross.reset();clearNearby()}
  }else if(op==='lock'||op==='unlock')emergency(op==='lock')
- else if(op==='config'){
- const next=settings(get('approval')==='1',Number(get('minutes')),Number(get('limit')))
- fs.mkdirSync(configDir,{recursive:true,mode:0o700})
- fs.writeFileSync(configFile,JSON.stringify(next),{mode:0o600})
- if(config.approval!==next.approval){
- for(const q of pending.values())q.finish(false)
+ else if(op==='alias'){
+  const alias=get('alias').trim().normalize('NFC')
+  check(validAlias(alias),'请输入 1 至 16 个字母、汉字或数字，可含空格、括号、点、短横线或下划线。清空可恢复默认。')
+  saveSettings({...config,alias})
+ }else if(op==='config'){
+ const enabled=get('nearby')
+ check(['','0','1'].includes(enabled),'设置无效')
+ const next=settings(get('approval')==='1',Number(get('minutes')),Number(get('limit')),enabled===''?config.nearby:enabled==='1')
+ const before={...config}
+ saveSettings(next)
+ if(before.approval!==next.approval){
+ for(const q of pending.values())if(q.method!=='nearby')q.finish(false)
  if(next.approval)for(const s of sessions.values())if(!s.approved)revoke(s,'已开启人工审批')
  }
- Object.assign(config,next)
- for(const s of sessions.values())s.expire=Math.min(s.expire,s.created+config.minutes*60000)
+ if(next.nearby!==before.nearby)clearNearby()
+ for(const s of sessions.values()){
+  s.expire=Math.min(s.expire,s.created+config.minutes*60000)
+  if(s.expire<=Date.now())revoke(s,'会话到期')
+ }
  log('安全设置已更新')
  }else if(op==='rotate')rotate()
  else if(op==='default'){
  check(folders.has(id)&&['-','r','w'].includes(get('value')))
  defaults.set(id,get('value'));log('新连接的目录权限已更新')
  }else if(op==='approve'||op==='deny'){
- const q=pending.get(id);check(q,'请求已过期')
- if(op==='approve')provision(q,JSON.parse(get('rights')),get('docs')==='1')
+ const q=pending.get(id);check(q&&q.expire>Date.now(),'请求已过期')
+ if(op==='approve'){
+  const rights=JSON.parse(get('rights'))
+  // A second owner window can remove or replace a root during review. A
+  // missing selection should be reviewed again, not silently become empty.
+  check(rights&&Object.entries(rights).every(([fid,level])=>level==='-'||folders.has(fid)),'共享文件夹已变化，请重新核对权限')
+  provision(q,rights,get('docs')==='1')
+ }
  q.finish(op==='approve')
  }else{
  const s=[...sessions.values()].find(x=>x.id===id);check(s,'设备已断开')
@@ -241,31 +325,84 @@ function control(get){
  }
  return summary()
 }
-async function admit(r,res){
+// Wake the owner's local panel without sending request details to anyone.
+// Collapse a batch (expiry, emergency stop, code rotation) into one refresh.
+let approvalNotice
+function approvalChanged(){
+ if(stopping||approvalNotice)return
+ approvalNotice=setImmediate(()=>{
+  approvalNotice=null
+  for(const panel of waitingPanels)if(panel.readyState===1)panel.send('requests')
+  if(process.parentPort&&process.env.LANPAD_DESKTOP==='1')process.parentPort.postMessage({type:'requests',pending:pending.size>0})
+  for(const client of clients){
+   if(client.user===owner&&client.readyState===1)client.send('requests')
+  }
+ })
+}
+async function admit(r,res,fromNearby=false,returning=false){
  const ip=r.socket.remoteAddress,now=Date.now()
- check(r.socket.encrypted&&root,'请使用同桌的加密地址')
+ check(r.socket.encrypted&&(fromNearby||root),'请使用同桌的加密地址')
  check(!(blocks.get(ip)>now),'尝试过多，请稍后再试')
- const login=await authenticate(r)
+ let login
+ if(fromNearby){
+  // Nearby is its own interactive invitation, never a fallback for a bad code.
+  check((returning||offeringNearby()&&discover?.canAsk?.(ip,r.socket.localAddress))&&
+   r.headers['x-nearby-host']===fingerprint&&
+   !['x-pin','x-secret','x-cross-ticket'].some(k=>k in r.headers),'附近连接不可用')
+  check(/^(Windows|Mac|Android) [A-F0-9]{64}$/.test(r.headers['x-nearby-device']||''),'附近连接不可用')
+  const [type,fp]=r.headers['x-nearby-device'].split(' ')
+  const alias=decodeURIComponent(r.headers['x-nearby-alias']||'')
+  check(validAlias(alias)&&(!returning||type==='Android'),'附近连接不可用')
+  check(fp!==fingerprint&&!nearbyConnected(fp),type==='Android'?'这两台设备已经连接':'这两台电脑已经连接')
+  // If both clicked simultaneously, only the lower fingerprint's outbound
+  // request survives. The other device still has to approve it explicitly.
+  check(returning||!askingNearby.has(fp)||fingerprint>fp,'对方也在连接')
+  check(![...pending.values()].some(q=>q.nearbyPeer===fp),'已有待处理请求或设备数量已满')
+  login={method:'nearby',type,returning,version:nearVersion,host:fingerprint,peer:fp,name:nearbyLabel(type,fp,alias)}
+ }else login=await authenticate(r)
+ check(!res.destroyed&&!stopping,'请求已取消')
  if(!login||!fresh(login)){
  const a=(attempts.get(ip)||[]).filter(x=>now-x<60000);a.push(now);attempts.set(ip,a)
  if(a.length>=5){blocks.set(ip,now+300000);log('连接码多次错误，暂停新登录 5 分钟',{ip})}
  throw Error('连接码无效')
  }
  check(sessions.size<48&&pending.size<12&&![...pending.values()].some(q=>q.ip===ip),'已有待处理请求或设备数量已满')
- const name=decodeURIComponent(r.headers['x-device']||'浏览器').replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g,'').slice(0,40)||'未知设备'
+ if(fromNearby&&!returning){
+  check([...pending.values()].filter(q=>q.method==='nearby').length<4&&admitPrompt(ip),'附近请求过于频繁')
+ }
+ const name=fromNearby?login.name:decodeURIComponent(r.headers['x-device']||'浏览器').replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g,'').slice(0,40)||'未知设备'
  const isCross=login.method==='cross'
- const s={method:login.method,ip,name,id:random().slice(0,16),token:random(),approved:isCross||config.approval,docs:false,acl:isCross?new Map():new Map(defaults),streams:new Set(),denials:[],expire:now+90000}
- if(s.approved){
+ const s={method:login.method,ip,name,id:random().slice(0,16),token:random(),approved:fromNearby||isCross||config.approval,docs:false,acl:fromNearby||isCross?new Map():new Map(defaults),streams:new Set(),denials:[],expire:now+90000}
+ if(fromNearby){
+  s.localLabel=publicLabel();s.nearbyPeer=login.peer
+  s.phone=login.type==='Android'
+  if(!returning){
+   s.mark=nearby.comparison(r.socket)
+   if(s.phone)phones.cancel(login.peer)
+  }
+ }
+ if(s.approved&&!returning){
  const allowed=await new Promise(resolve=>{
- const t=setTimeout(()=>s.finish(false),90000)
- s.finish=ok=>{if(!pending.delete(s.id))return;clearTimeout(t);log(ok?'已批准':'拒绝或请求过期',s);resolve(ok)}
- pending.set(s.id,s);res.once('close',()=>s.finish(false));log('请求加入',s)
+ const cancel=()=>s.finish(false)
+ const t=setTimeout(cancel,90000)
+ s.finish=ok=>{
+  if(!pending.delete(s.id))return
+  approvalChanged()
+  clearTimeout(t);res.off('close',cancel);delete s.finish
+  delete s.mark
+  log(ok?'已批准':'拒绝或请求过期',s);resolve(ok)
+ }
+ pending.set(s.id,s);res.once('close',cancel);log(s.phone?'附近手机申请连接':fromNearby?'附近电脑申请连接':'请求加入',s);approvalChanged()
  })
  check(allowed&&!res.destroyed,'主机拒绝或请求超时')
  }
- check(fresh(login),'连接码已过期或更换')
+ check(!stopping&&fresh(login)&&Date.now()<s.expire,fromNearby?'附近连接不可用':'连接码已过期或更换')
+ check(sessions.size<48,'已达到设备数量上限')
  s.created=Date.now();s.expire=s.created+config.minutes*60000
- sessions.set(s.token,s);log('设备已连接',s)
+ if(returning)check(phones.confirm(r,s),'附近连接不可用')
+ else if(s.phone)phones.expectReturn(s)
+ sessions.set(s.token,s);log(s.phone?'正在建立手机文件连接':'设备已连接',s)
+ res.once('close',()=>{if(!res.writableFinished)revoke(s,'连接请求已取消')})
  return s
 }
 setInterval(()=>{
@@ -281,20 +418,22 @@ function budget(s,channel,limit){
  if(++s[channel].count>limit){revoke(s,'请求频率异常，自动断开');return false}
  return true
 }
-function preflight(ip,num,expected){
+function preflight(ip,num,expected,signal){
  return new Promise((resolve,reject)=>{
  let reached=false
  const where=ip+':'+num
- const socket=tls.connect({host:ip,port:+num,rejectUnauthorized:false,minVersion:'TLSv1.2'},()=>{
+ const socket=tls.connect({host:ip,port:+num,rejectUnauthorized:false,minVersion:'TLSv1.2',signal},()=>{
+ try{
  const cert=socket.getPeerCertificate()
- socket.destroy()
  if(!new crypto.X509Certificate(cert.raw).checkIP(ip))return reject(Error('对方证书未包含当前地址。请在对方更新或重启同桌，重新复制地址和连接码。'))
  if(!cert.fingerprint256?.replaceAll(':','').startsWith(expected)||![16,64].includes(expected.length))return reject(Error('设备指纹与连接码不匹配'))
  resolve(new crypto.X509Certificate(cert.raw).toString())
+ }catch{reject(Error('无法读取对方设备证书，请重新复制地址并重试'))}
+ finally{socket.destroy()}
  })
  socket.once('connect',()=>{reached=true})
  const timer=setTimeout(()=>socket.destroy(Error(reached?'已到达 '+where+'，但加密握手超时。请核对同桌端口并在对方重启应用。':'未能连到 '+where+'，尚未发送连接码。请确认双方在同一局域网，使用对方最新的 Wi-Fi 地址，并检查访客网络隔离、VPN 局域网访问及防火墙。')),9000)
- socket.once('close',()=>clearTimeout(timer))
+ socket.once('close',()=>{clearTimeout(timer);reject(Error('对方已关闭连接，请确认同桌正在运行'))})
  socket.once('error',e=>{
   if(!e.code)return reject(e)
   if(e.code==='ECONNREFUSED')return reject(Error(where+' 拒绝连接，请确认对方已开启同桌，并重新复制含端口的地址。'))
@@ -303,7 +442,7 @@ function preflight(ip,num,expected){
  })
 }
 
-const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',avif:'image/avif',bmp:'image/bmp',mp4:'video/mp4',m4v:'video/mp4',mov:'video/quicktime',webm:'video/webm',ogv:'video/ogg',mkv:'video/x-matroska',avi:'video/x-msvideo','3gp':'video/3gpp',ts:'video/mp2t',m2ts:'video/mp2t',mpeg:'video/mpeg',mpg:'video/mpeg',mp3:'audio/mpeg',m4a:'audio/mp4',ogg:'audio/ogg',wav:'audio/wav',flac:'audio/flac',aac:'audio/aac',opus:'audio/ogg',heic:'image/heic',heif:'image/heif'}
+const {types,stream}=require('./file-stream')
 // One staging file per transfer. Authorization is rechecked before every write and commit.
 const stages=new Map(),MiB=1048576,blockSize=8*MiB,capacity=128*1024*MiB
 const downloadDir=p.join(os.homedir(),'Downloads','LanPad')
@@ -316,7 +455,7 @@ function dropStage(t){
  }
 }
 function abortStages(s,id){
- for(const t of stages.values())if(t.s===s&&(!id||t.id===id)&&!t.done)dropStage(t)
+ for(const t of stages.values())if(t.s===s&&(!id||t.id===id))dropStage(t)
 }
 setInterval(()=>{for(const t of stages.values())if(Date.now()-t.at>(t.done?3600000:86400000))dropStage(t)},60000)
 process.once('exit',()=>{for(const t of stages.values()){t.busy=false;dropStage(t)}})
@@ -334,6 +473,24 @@ function finalName(dir,name,localSave){
  }
  throw Error('同名文件过多')
 }
+// Prefer an exclusive link. On volumes without hard links, do the final
+// collision check and rename together with no intervening event-loop turn.
+function publish(tmp,out){
+ try{fs.linkSync(tmp,out)}
+ catch(error){
+  if(!['ENOTSUP','EOPNOTSUPP','EPERM','ENOSYS'].includes(error.code))throw error
+  check(!fs.lstatSync(out,{throwIfNoEntry:false}),'已有同名文件，请先重命名')
+  fs.renameSync(tmp,out)
+  return
+ }
+ try{fs.unlinkSync(tmp)}
+ catch(error){
+  // Leave the staged source retryable if the directory denied the unlink.
+  const a=fs.lstatSync(tmp),b=fs.lstatSync(out)
+  if(a.ino===b.ino&&a.dev===b.dev)fs.unlinkSync(out)
+  throw error
+ }
+}
 async function receiveChunks({r,res,s,id,dir,get,reply,localSave=false}){
  const op=get('op'),token=r.headers['x-transfer']
  check(typeof token==='string'&&/^[a-f0-9]{48}$/.test(token),'无效的传输编号')
@@ -342,54 +499,59 @@ async function receiveChunks({r,res,s,id,dir,get,reply,localSave=false}){
  if(op==='cancel'){if(t)dropStage(t);return reply(true)}
  if(!t&&op==='start'){
  const name=part(get('name')),total=Number(get('total'))
- check(Number.isSafeInteger(total)&&total>=0&&total<=capacity,'文件过大')
+ check(get('total')!==''&&Number.isSafeInteger(total)&&total>=0&&total<=capacity,'文件大小无效或超过 128 GiB')
  check(s.owner||total<=config.limit*MiB,'超过主机访客上传限制，请先在主机设置中调高上限')
  check([...stages.values()].filter(x=>x.s===s&&!x.done).length<24,'未完成任务太多，请先取消一些任务')
  finalName(dir,name,localSave)
  const tmp=p.join(dir,'.lanpad-part-'+random())
  const fd=fs.openSync(tmp,'wx',0o600)
- const ino=fs.fstatSync(fd).ino;fs.closeSync(fd)
+ let ino
+ try{ino=fs.fstatSync(fd).ino}finally{fs.closeSync(fd)}
  t={token,s,id,dir,name,total,tmp,ino,at:Date.now(),offset:0}
  stages.set(token,t)
  }
  check(t&&!t.cancel,'断点不存在，可能已过期或权限已变更')
  t.at=Date.now()
  const state=()=>({offset:t.offset,done:t.done||false,name:t.output})
+ if(op==='start'||op==='status')check(t.name===get('name')&&get('total')!==''&&t.total===Number(get('total')),'传输信息不匹配')
  if(t.done)return reply(state())
  check(!t.busy,'上一块尚在写入，请稍后继续')
  ensureStage(t)
- if(op==='start'||op==='status'){
- check(t.name===get('name')&&t.total===Number(get('total')),'传输信息不匹配')
- return reply(state())
- }
+ if(op==='start'||op==='status')return reply(state())
  check(s.owner||t.total<=config.limit*MiB,'已超过主机上传限制')
- const authorized=()=>!t.cancel&&!res.destroyed&&(s.owner||getSession(r)===s&&access(s,id)==='w')
- if(op==='finish'){
- check(t.offset===t.total&&fs.statSync(t.tmp).size===t.total&&authorized(),'文件不完整或授权已失效')
- const out=finalName(dir,t.name,localSave)
- const handle=fs.openSync(t.tmp,'r+')
- try{fs.fsyncSync(handle)}finally{fs.closeSync(handle)}
- try{fs.linkSync(t.tmp,out);fs.unlinkSync(t.tmp)}catch(e){
- if(!['ENOTSUP','EOPNOTSUPP','EPERM','ENOSYS'].includes(e.code)||fs.existsSync(out))throw e
- fs.renameSync(t.tmp,out)
- }
- t.done=true;t.output=p.basename(out)
- if(!localSave)for(const c of clients)if(c.readyState===1&&access(c.user,id)!=='-')c.send('files')
- return reply(state())
- }
- const length=Number(r.headers['content-length'])
- check(op==='append'&&Number.isSafeInteger(length)&&length>0&&length<=blockSize+8192&&t.offset+length<=t.total&&Number(get('offset'))===t.offset,'分块位置或大小不匹配')
+ const authorized=()=>!t.cancel&&!res.destroyed&&!stopping&&(s.owner||t.total<=config.limit*MiB&&getSession(r)===s&&access(s,id)==='w')
  t.busy=true
  try{
+ if(op==='finish'){
+  check(t.offset===t.total&&authorized(),'文件不完整或授权已失效')
+  const handle=await fs.promises.open(t.tmp,fs.constants.O_RDWR|(fs.constants.O_NOFOLLOW||0))
+  try{
+   const stat=await handle.stat()
+   check(stat.ino===t.ino&&stat.nlink===1&&stat.size===t.total,'临时文件已变更')
+   await handle.sync()
+  }finally{await handle.close()}
+  check(authorized(),'任务已取消或授权已失效')
+  ensureStage(t)
+  check(fs.statSync(t.tmp).size===t.total,'临时文件已变更')
+  const out=finalName(dir,t.name,localSave)
+  publish(t.tmp,out)
+  t.done=true;t.output=p.basename(out)
+  if(!localSave)filesChanged(id,dir)
+  return reply(state())
+ }
+ const length=Number(r.headers['content-length'])
+ check(op==='append'&&Number.isSafeInteger(length)&&length>0&&length<=blockSize+8192&&t.offset+length<=t.total&&get('offset')!==''&&Number(get('offset'))===t.offset,'分块位置或大小不匹配')
  const data=Buffer.allocUnsafe(length)
+ const digest=crypto.createHash('sha256')
  let n=0
- for await(const b of r){check(n+b.length<=length);data.set(b,n);n+=b.length}
+ for await(const b of r){check(n+b.length<=length);digest.update(b);data.set(b,n);n+=b.length}
  check(n===length&&authorized(),'接收中断')
- check(crypto.createHash('sha256').update(data).digest('hex')===r.headers['x-digest'],'分块校验失败')
+ check(digest.digest('hex')===r.headers['x-digest'],'分块校验失败')
  ensureStage(t)
  const fileHandle=await fs.promises.open(t.tmp,fs.constants.O_RDWR|(fs.constants.O_NOFOLLOW||0))
  try{
- check((await fileHandle.stat()).ino===t.ino)
+ const stats=await fileHandle.stat()
+ check(stats.ino===t.ino&&stats.nlink===1&&stats.size>=t.offset&&authorized(),'临时文件或授权已变更')
  let pos=0
  while(pos<length){
  const {bytesWritten}=await fileHandle.write(data,pos,length-pos,t.offset+pos)
@@ -402,35 +564,24 @@ async function receiveChunks({r,res,s,id,dir,get,reply,localSave=false}){
  }finally{t.busy=false;if(t.cancel)dropStage(t)}
 }
 
-function stream(r,res,path,name,preview){
- const s=fs.statSync(path);check(s.isFile())
- const etag='"'+crypto.createHash('sha256').update([s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs].join(':')).digest('hex')+'"'
- if(r.headers['if-match']&&r.headers['if-match']!==etag){res.writeHead(412);return res.end()}
- res.setHeader('ETag',etag)
- const ext=p.extname(name).slice(1).toLowerCase(),type=Object.hasOwn(types,ext)?types[ext]:null
- check(!preview||type,'此格式无法预览')
- let start=0,end=s.size-1,status=200
- const h={'Content-Type':preview?type:'application/octet-stream','Accept-Ranges':'bytes','Content-Disposition':(preview?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(name)}
- const m=/^bytes=(\d*)-(\d*)$/.exec(r.headers.range||'')
- if(m&&s.size){
- start=m[1]?Number(m[1]):Math.max(0,s.size-Number(m[2]))
- end=m[1]&&m[2]?Math.min(end,Number(m[2])):end
- if(start>end){res.writeHead(416,{'Content-Range':'bytes */'+s.size});return res.end()}
- status=206;h['Content-Range']='bytes '+start+'-'+end+'/'+s.size
- }
- res.writeHead(status,{...h,'Content-Length':end-start+1})
- if(!s.size||r.method==='HEAD')return res.end()
- return pipeline(fs.createReadStream(path,{start,end}),res)
+function normalized(path){
+ return process.platform==='linux'?path:path.toLowerCase()
+}
+function contains(parent,child){
+ return normalized(child+p.sep).startsWith(normalized(parent+p.sep))
+}
+function sharedFolder(input){
+ const dir=fs.realpathSync(input)
+ check(fs.statSync(dir).isDirectory(),'请选择文件夹')
+ check(dir!==p.parse(dir).root&&normalized(dir)!==normalized(os.homedir()),'请选择独立文件夹')
+ check(!contains(configDir,dir)&&!contains(dir,configDir),'不能共享应用的数据目录或其上级文件夹')
+ return dir
 }
 async function addFolder(old,res){
  const chosen=testDirs.length?testDirs.shift():await selectFolder(res)
  check(!res.destroyed,'已取消选择')
- const dir=fs.realpathSync(chosen)
- const privateBase=p.join(os.homedir(),'.lanpad').toLowerCase()
- check(!(dir.toLowerCase()+p.sep).startsWith(privateBase+p.sep)&&!(privateBase+p.sep).startsWith(dir.toLowerCase()+p.sep),'不能共享应用的数据目录')
- check(dir!==p.parse(dir).root&&dir!==os.homedir()&&!dir.startsWith(p.join(os.homedir(),'.lanpad'))&&!p.join(os.homedir(),'.lanpad').startsWith(dir+p.sep),'请选择独立文件夹')
- const norm=x=>process.platform==='linux'?x:x.toLowerCase()
- check(![...folders.values()].some(x=>norm(x+p.sep).startsWith(norm(dir+p.sep))||norm(dir+p.sep).startsWith(norm(x+p.sep))),'目录重复或包含其他共享目录，请选择独立目录')
+ const dir=sharedFolder(chosen)
+ check(![...folders.values()].some(x=>contains(x,dir)||contains(dir,x)),'目录重复或包含其他共享目录，请选择独立目录')
  check(!old||folders.has(old),'目录已经更改')
  if(!root)start(dir)
  const id=random().slice(0,16)
@@ -441,6 +592,20 @@ async function addFolder(old,res){
 // the opposite direction and may only invoke file APIs under this session.
 const h2=require('node:http2'),{createWebSocketStream}=require('ws')
 const backs=new WeakMap()
+function disconnectPeer(id,peer,reason){
+ if(peers.get(id)!==peer)return
+ peers.delete(id)
+ if(peer.grant)revoke(peer.grant,reason)
+ peer.connecting?.terminate()
+ for(const socket of peer.sockets)socket.terminate()
+ if(peer.reverse){peer.h.destroy();approvalChanged();return}
+ for(const request of peer.requests)request.destroy()
+ peer.agent.destroy()
+ const headers={cookie:peer.cookie,origin:peer.base,'x-lanpad':'1'}
+ const req=https.request(peer.base+'/logout',{method:'POST',ca:peer.ca,agent:false,headers},response=>response.resume())
+ req.on('error',()=>{})
+ req.setTimeout(5000,()=>req.destroy());req.end()
+}
 function linkLifecycle(ws,h,user,peer,id){
  let alive=true
  const timer=setInterval(()=>{
@@ -453,9 +618,7 @@ function linkLifecycle(ws,h,user,peer,id){
  h.on('error',stop);h.on('close',stop);ws.on('error',stop)
  ws.once('close',()=>{
   clearInterval(timer);h.destroy()
-  if(peers.get(id)===peer)peers.delete(id)
-  for(const socket of peer.sockets)socket.terminate()
-  revoke(user,'双向连接已关闭')
+  disconnectPeer(id,peer,'双向连接已关闭')
  })
 }
 function acceptReturn(user,ws){
@@ -464,15 +627,19 @@ function acceptReturn(user,ws){
  const h=h2.connect('http://lanpad.invalid',{createConnection:()=>duplex,settings:{enablePush:false}})
  const peer={reverse:true,h,sockets:new Set(),grant:user,addr:user.ip+' · 双向'}
  peers.set(id,peer);linkLifecycle(ws,h,user,peer,id)
+ if(user.phone){phones.opened(user,id,peer.addr);log('手机文件连接已建立',user)}
+ approvalChanged()
 }
 function returnFiles(peer,id,ip,name,rights){
  return new Promise(resolve=>{
   const ws=new WebSocket('ws'+peer.base.slice(4)+'/return-files',{ca:peer.ca,headers:{Cookie:peer.cookie,Origin:peer.base},handshakeTimeout:7500,maxPayload:1024*1024,perMessageDeflate:false})
-  ws.on('error',()=>ws.terminate());ws.once('close',()=>resolve(false))
+  peer.connecting=ws
+  ws.on('error',()=>ws.terminate());ws.once('close',()=>{peer.connecting=null;resolve(false)})
   ws.once('open',()=>{
+   peer.connecting=null
    if(locked||peers.get(id)!==peer||sessions.size>=48){ws.terminate();return}
    const now=Date.now()
-   const user={method:'duplex',cross:!!peer.cross,ip,name,id:random().slice(0,16),token:random(),approved:true,docs:false,acl:new Map(),streams:new Set(),denials:[],created:now,expire:now+config.minutes*60000}
+   const user={method:'duplex',localLabel:peer.localLabel,cross:!!peer.cross,ip,name,id:random().slice(0,16),token:random(),approved:true,docs:false,acl:new Map(),streams:new Set(),denials:[],created:now,expire:now+config.minutes*60000}
    for(const [fid,v] of Object.entries(rights))if(folders.has(fid)&&['r','w'].includes(v))user.acl.set(fid,v)
    sessions.set(user.token,user);peer.grant=user
    const duplex=createWebSocketStream(ws)
@@ -500,23 +667,62 @@ function returnFiles(peer,id,ip,name,rights){
  })
 }
 function getBack(s){return !locked&&s.expire>Date.now()&&sessions.get(s.token)===s?s:null}
-function reverseRelay(r,res,peer,route){
- const headers={':path':route,':method':r.method}
+function relayHeaders(r,headers){
  for(const k of ['range','content-length','x-transfer','x-digest','if-match'])if(r.headers[k])headers[k]=r.headers[k]
+ return headers
+}
+function relayResponse(res,source,status,headers){
+ if(res.destroyed||res.writableEnded){source.destroy();return}
+ const out={}
+ for(const k of ['etag','accept-ranges','content-length','content-range','content-disposition'])if(headers[k])out[k]=headers[k]
+ const type=headers['content-type']
+ out['content-type']=Object.values(types).includes(type)||type==='application/octet-stream'?type:'application/json; charset=utf-8'
+ res.writeHead(status,out)
+ pipeline(source,res).catch(()=>{})
+}
+function relayError(res){
+ if(res.destroyed||res.writableEnded)return
+ if(res.headersSent)return res.destroy()
+ res.writeHead(502,{'Content-Type':'application/json; charset=utf-8'})
+ res.end(JSON.stringify('设备连接已中断，请重新连接'))
+}
+function reverseRelay(r,res,peer,route){
+ const headers=relayHeaders(r,{':path':route,':method':r.method})
  const stream=peer.h.request(headers,{endStream:false})
- const fail=()=>{if(res.headersSent)return res.destroy();res.writeHead(502);res.end(JSON.stringify('双向连接已关闭'))}
- stream.on('error',fail)
- stream.on('response',up=>{
-  const out={}
-  for(const k of ['etag','accept-ranges','content-length','content-range','content-disposition'])if(up[k])out[k]=up[k]
-  const type=up['content-type']
-  out['content-type']=Object.values(types).includes(type)||type==='application/octet-stream'?type:'application/json; charset=utf-8'
-  res.writeHead(up[':status'],out);pipeline(stream,res).catch(()=>{})
- })
+ stream.on('error',()=>relayError(res))
+ stream.once('close',()=>{if(!res.headersSent)relayError(res)})
+ stream.once('response',up=>relayResponse(res,stream,up[':status'],up))
  stream.setTimeout(60000,()=>stream.destroy(Error('timeout')))
  res.once('close',()=>stream.destroy());r.pipe(stream)
 }
-async function pair(addr,headers,res,grants,link=null){
+// Surface known, actionable pairing outcomes without showing a remote
+// service's arbitrary response text in the local settings dialog.
+function loginFailure(response,reject,fromNearby){
+ const unavailable=fromNearby?'对方暂时不能接收附近请求，请在对方打开同桌后刷新列表。':'连接失败，请检查连接码和对方的审批结果'
+ const messages=new Map([
+  ['主机拒绝或请求超时','对方拒绝连接或未及时审批，请与对方确认后重试'],
+  ['附近连接不可用','对方暂时不能接收附近请求，请在对方打开同桌后刷新列表。'],
+  ['附近请求过于频繁','附近连接请求过多，请稍后再试。'],
+  ['这两台电脑已经连接','这两台电脑已经连接，请在共享文件中查看。'],
+  ['这两台设备已经连接','这两台设备已经连接，请在共享文件中查看。'],
+  ['对方也在连接','对方也在连接，请在本机确认对方的申请。'],
+  ['尝试过多，请稍后再试','输入错误次数过多，请等待 5 分钟再试'],
+  ['已有待处理请求或设备数量已满','对方已有待处理请求或连接已满，请等待对方处理'],
+  ['连接码无效','连接码无效，请使用对方最新的连接码'],
+  ['连接码已过期或更换','连接码已过期或更换，请向对方获取最新的连接码'],
+  ['共享已锁定','对方已暂停共享，请等待对方恢复后再连接']
+ ])
+ let text=''
+ response.setEncoding('utf8')
+ response.on('data',data=>{if(text.length<512)text+=data.slice(0,512)})
+ response.once('error',()=>reject(Error(unavailable)))
+ response.once('end',()=>{
+  let reason
+  try{reason=JSON.parse(text)}catch{}
+  reject(Error(messages.get(reason)||unavailable))
+ })
+}
+async function pair(addr,headers,res,grants,link=null,notify=null){
  const rights=JSON.parse(grants||'{}')
  check(rights&&typeof rights==='object'&&!Array.isArray(rights),'无效目录权限')
  let duplex=false,name='对方设备'
@@ -528,53 +734,70 @@ async function pair(addr,headers,res,grants,link=null){
  const auto=/^[0-9A-F]{26}$/.test(code)
  check(auto||/^[0-9a-f]{64}$/i.test(fp||''),'自定义码请使用主机复制的完整地址（含指纹）')
  const [ip,num='17652']=addr.replace(/^https:\/\//,'').replace(/\/$/,'').split(':')
+ check(!loopbackOnly||ip==='127.0.0.1','本机测试模式仅能连接回环地址')
  check(require('node:net').isIPv4(ip)&&privateIP(ip)&&/^176[5-9]\d$/.test(num)&&+num>=17652,'请输入同桌的局域网地址和端口')
  check(!([...addresses(),'127.0.0.1'].includes(ip)&&+num===port),'这是本机的地址')
  const base='https://'+ip+':'+num
  const expected=fp?.toUpperCase()||(auto?code.slice(0,16):'')
  check(/^(?:[0-9A-F]{64}|[0-9A-F]{16})$/.test(expected)&&(!fp||fp.length===64),'地址不完整，请使用对方的复制地址按钮')
  if(auto&&fp)check(expected.startsWith(code.slice(0,16)),'连接码与所选设备不符，请检查设备或刷新列表')
- const ca=await preflight(ip,num,expected)
+ const controller=new AbortController()
+ let peer
+ const id=random()
+ res.once('close',()=>{
+  if(res.writableFinished)return
+  controller.abort()
+  if(peer)disconnectPeer(id,peer,'取消配对')
+ })
+ let ca
+ try{ca=await preflight(ip,num,expected,controller.signal)}
+ catch(error){if(notify)throw Error('对方已离线或设备标识已变化，请刷新附近的设备。');throw error}
+ check(!res.destroyed&&!stopping,'已取消连接')
  check(!locked&&startEpoch===epoch,'已紧急锁定')
  if(link)check(cross.current(link.version),'跨网段连接已变化，请重试')
- const credential=link?{'X-Cross-Ticket':link.ticket}:auto?{'X-Pin':code}:{'X-Secret':headers['x-secret']||''}
+ const localLabel=notify?publicLabel():undefined
+ const credential=notify?{'X-Nearby-Host':expected,'X-Nearby-Device':platform+' '+fingerprint,'X-Nearby-Alias':encodeURIComponent(config.alias)}:
+  {'X-Device':encodeURIComponent(os.hostname()),...(link?{'X-Cross-Ticket':link.ticket}:auto?{'X-Pin':code}:{'X-Secret':headers['x-secret']||''})}
  const cookie=await new Promise((resolve,reject)=>{
- const req=https.request(base+'/login',{method:'POST',ca,agent:false,headers:{Origin:base,'X-LanPad':'1',...credential,'X-Device':encodeURIComponent(os.hostname())}},up=>{
+ const req=https.request(base+(notify?'/nearby-request':'/login'),{method:'POST',ca,agent:false,signal:controller.signal,headers:{Origin:base,'X-LanPad':'1',...credential}},up=>{
+ if(up.statusCode!==200)return loginFailure(up,reject,!!notify)
  up.resume()
- if(up.statusCode!==200)return reject(Error('连接失败，请检查连接码或主机审批结果'))
  duplex=up.headers['x-lanpad-duplex']==='1'
  try{name=decodeURIComponent(up.headers['x-lanpad-name']||'').slice(0,64)||name}catch{}
  resolve(up.headers['set-cookie']?.[0]?.split(';')[0])
  })
+ if(notify)req.on('socket',socket=>socket.once('secureConnect',()=>{
+  try{notify(nearby.comparison(socket))}
+  catch{req.destroy(Error('无法核对本次连接，请重新连接。'))}
+ }))
  outgoing.add(req);req.on('close',()=>outgoing.delete(req))
- res.once('close',()=>{if(!res.writableEnded)req.destroy()})
- req.setTimeout(97000,()=>req.destroy(Error('审批超时')));req.on('error',e=>reject(e.code?Error('安全连接已中断，请重新复制对方地址和连接码。（'+e.code+'）'):e));req.end()
+ req.setTimeout(97000,()=>req.destroy(Error('审批超时')));req.on('error',e=>reject(e.code?Error(notify?'连接已中断，请刷新附近的设备。':'安全连接已中断，请重新复制对方地址和连接码。（'+e.code+'）'):e));req.end()
  })
- check(!locked&&startEpoch===epoch,'已紧急锁定')
  check(cookie&&/^lp\d+=[a-f0-9]+$/.test(cookie))
- const id=random()
- if(link)check(cross.current(link.version),'跨网段连接已变化，请重试')
- const peer={base,cookie,ca,cross:!!link,sockets:new Set()}
+ const agent=new https.Agent({ca,keepAlive:true,maxSockets:12,maxFreeSockets:3,timeout:45000})
+ peer={base,cookie,ca,agent,localLabel,nearbyPeer:notify?expected:undefined,cross:!!link,sockets:new Set(),requests:new Set()}
  peers.set(id,peer)
+ try{
+ check(!res.destroyed&&!stopping&&!locked&&startEpoch===epoch,'已取消连接')
+ if(link)check(cross.current(link.version),'跨网段连接已变化，请重试')
  if(duplex)await returnFiles(peer,id,ip,name,rights)
- if(res.destroyed||locked||startEpoch!==epoch||link&&(!peer.grant||!cross.current(link.version))){peers.delete(id);if(peer.grant)revoke(peer.grant,'取消配对');throw Error('已取消连接')}
+ check(!res.destroyed&&!stopping&&!locked&&startEpoch===epoch&&peers.get(id)===peer,'已取消连接')
+ if(link)check(peer.grant&&cross.current(link.version),'跨网段连接已变化，请重试')
  return {id,addr:ip+':'+num,grant:peer.grant?.id||''}
+ }catch(error){disconnectPeer(id,peer,'取消配对');throw error}
 }
 function relay(r,res,peer,route){
  if(peer.reverse)return reverseRelay(r,res,peer,route)
- const headers={cookie:peer.cookie,origin:peer.base,'x-lanpad':'1'}
- for(const k of ['range','content-length','x-transfer','x-digest','if-match'])if(r.headers[k])headers[k]=r.headers[k]
- const req=https.request(peer.base+route,{method:r.method,headers,ca:peer.ca,agent:false},up=>{
- const h={}
- for(const k of ['etag','accept-ranges','content-length','content-range','content-disposition'])if(up.headers[k])h[k]=up.headers[k]
- const type=up.headers['content-type']
- h['content-type']=Object.values(types).includes(type)||type==='application/octet-stream'?type:'application/json; charset=utf-8'
- res.writeHead(up.statusCode,h);pipeline(up,res).catch(()=>{})
+ const headers=relayHeaders(r,{cookie:peer.cookie,origin:peer.base,'x-lanpad':'1'})
+ const req=https.request(peer.base+route,{method:r.method,headers,ca:peer.ca,agent:peer.agent},up=>{
+  relayResponse(res,up,up.statusCode,up.headers)
  })
- outgoing.add(req);req.on('close',()=>outgoing.delete(req))
+ peer.requests.add(req)
+ req.once('close',()=>peer.requests.delete(req))
  req.setTimeout(45000,()=>req.destroy(Error('timeout')))
- req.on('error',()=>{if(res.headersSent)return res.destroy();res.writeHead(502);res.end(JSON.stringify('设备连接已中断'))})
- res.once('close',()=>req.destroy());r.pipe(req)
+ req.on('error',()=>relayError(res))
+ res.once('close',()=>{if(!res.writableFinished)req.destroy()})
+ r.pipe(req)
 }
 function bridge(r,s,h,peer,route){
  const remote=new WebSocket('ws'+peer.base.slice(4)+route,{ca:peer.ca,headers:{Cookie:peer.cookie,Origin:peer.base},handshakeTimeout:6000,maxPayload:32*1024*1024})
@@ -589,40 +812,29 @@ function bridge(r,s,h,peer,route){
 }
  
 const {selectFolder,cancelPicker}=require('./folder-picker')
-function start(dir){
- const path=fs.realpathSync(dir),base=p.join(os.homedir(),'.lanpad')
- check(path!==p.parse(path).root&&path!==os.homedir()&&!path.startsWith(base)&&!base.startsWith(path+p.sep),'请选择单独的共享文件夹')
- fs.mkdirSync(base,{recursive:true,mode:0o700})
- file=p.join(base,crypto.createHash('sha256').update(path).digest('hex')+'.yjs')
- db=new Y.Doc()
- const lock=file+'.lock'
- if(fs.existsSync(lock)){
- const pid=Number(fs.readFileSync(lock,'utf8'))
- let alive=true
- try{process.kill(pid,0)}catch(e){alive=e.code!=='ESRCH'}
- check(!alive,'此目录已在共享中，请先退出之前的同桌实例')
- fs.unlinkSync(lock)
- }
- fs.writeFileSync(lock,String(process.pid),{flag:'wx'})
- process.once('exit',()=>{try{fs.unlinkSync(lock)}catch{}})
- if(fs.existsSync(file))Y.applyUpdate(db,fs.readFileSync(file))
- else db.getMap('titles').set('first','我的第一篇文档')
- db.on('update',()=>dirty=true)
- dirty=true;save();root=path
+function start(path){
+ store=openStore(configDir,path,channel.updated)
+ root=path
 }
-function save(){if(!dirty)return;fs.writeFileSync(file+'.tmp',Y.encodeStateAsUpdate(db),{flush:true});fs.renameSync(file+'.tmp',file);dirty=false}
+function visibleName(s){
+ return !!s&&!s.startsWith('.')&&!/[<>:"/\\|?*\x00-\x1f]|[ .]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s)
+}
 function part(s){
- check(s&&s!=='.'&&!s.startsWith('.')&&!/[<>:"/\\|?*\x00-\x1f]|[ .]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s),'名称无效，隐藏文件不可访问');return s
+ check(visibleName(s),'名称无效，隐藏文件不可访问');return s
 }
 function resolvePath(q,root){
  let a=root
  for(const s of q?q.split('/'):[]){
   a=p.join(a,part(s))
-  check(!fs.lstatSync(a).isSymbolicLink()&&(!fs.lstatSync(a).isFile()||fs.lstatSync(a).nlink===1)&&fs.realpathSync(a).startsWith(root+p.sep),'不可访问链接')
+  const entry=fs.lstatSync(a)
+  check((entry.isDirectory()||entry.isFile()&&entry.nlink===1)&&fs.realpathSync(a).startsWith(root+p.sep),'不可访问链接或特殊文件')
  }
  return a
 }
-function sendAll(msg,except){for(const c of clients)if(c!==except&&c.readyState===1)c.send(msg)}
+function filesChanged(id,dir){
+ directoryReader.invalidate(dir)
+ for(const c of clients)if(c.readyState===1&&access(c.user,id)!=='-')c.send('files')
+}
 const origin=r=>backs.has(r)?'https://lanpad.invalid':(r.socket.encrypted?'https://':'http://')+r.headers.host
 async function handler(r,res){
  res.setHeader('Referrer-Policy','no-referrer')
@@ -649,8 +861,30 @@ async function handler(r,res){
  })
  return reply(true)
  }
- if(post&&host&&api==='/stop'){reply(true);return stop()}
- if(host&&post&&api==='/discover'){check(!locked,'请先解除紧急锁定');return reply(await discover())}
+ if(post&&host&&api==='/stop'){await stop();return reply(true)}
+ if(post&&stopping)return reply('同桌正在保存并退出，请稍后重试',503)
+ if(host&&post&&api==='/discover'){
+  check(!locked,'请先解除紧急锁定')
+  const found=await discover(get('early')==='1')
+  return reply(found.map(row=>row.nearby&&nearbyConnected(row.fp)?{...row,connected:true}:row))
+ }
+ if(host&&post&&api==='/nearby'){
+  check(!locked,'请先解除紧急锁定')
+  const row=discover.target?.(get('fp'),get('addr'))
+  check(row,'附近的设备已变化，请刷新列表后重试。')
+  // Granting local folders to a newly discovered endpoint requires a separate
+  // decision after connection. Never consume a draft from the code form.
+  check(!nearbyConnected(row.fp),'这两台设备已经连接，请在共享文件中查看。')
+  check(!askingNearby.has(row.fp),'已经在等待这台设备确认。')
+  check(![...pending.values()].some(q=>q.nearbyPeer===row.fp),'对方也在连接，请在本机确认对方的申请。')
+  askingNearby.add(row.fp)
+  try{
+   return await nearby.connect(res,notify=>row.type==='Android'
+    ?phones.start({row,port,device:platform+' '+fingerprint,alias:config.alias,res,notify})
+    :pair(row.addr+'#'+row.fp,{},res,'{}',null,notify))
+  }
+  finally{askingNearby.delete(row.fp)}
+ }
  if(host&&post&&api==='/cross'){
   const op=get('op')
   if(op==='connect'){
@@ -661,52 +895,69 @@ async function handler(r,res){
  }
  if(host&&post&&api==='/pair')return reply(await pair(get('addr'),r.headers,res,get('rights')))
  if(host&&post&&api==='/disconnect'){
- const peer=peers.get(get('id'));check(peer);if(peer.grant)revoke(peer.grant,'管理员断开')
- if(peer.reverse){peers.delete(get('id'));return reply(true)}
- https.request(peer.base+'/logout',{method:'POST',ca:peer.ca,agent:false,headers:{cookie:peer.cookie,origin:peer.base,'x-lanpad':'1'}},x=>x.resume()).on('error',()=>{}).end();for(const c of peer.sockets)c.terminate();peers.delete(get('id'));return reply(true)
+ const id=get('id'),peer=peers.get(id)
+ if(peer)disconnectPeer(id,peer,'管理员断开')
+ return reply(true)
  }
  const prox=/^\/peer\/([a-f0-9]{48})(\/(?:info|list|download|preview|mkdir|rename|delete|upload|chunks|attach|asset))$/.exec(api)
  if(prox&&local(r)&&getSession(r)===owner){const peer=peers.get(prox[1]);if(!peer&&prox[2]==='/info')return reply({host:false,ok:false,folders:[]});check(peer,'请重新连接设备');return relay(r,res,peer,prox[2]+u.search)}
  if(host&&post&&api==='/sink'){
  fs.mkdirSync(downloadDir,{recursive:true,mode:0o700})
  const dir=fs.realpathSync(downloadDir)
- check(![...folders.values()].some(root=>dir===root||dir.startsWith(root+p.sep)),'下载目录位于共享空间，请先取消共享该目录')
+ check(![...folders.values()].some(root=>contains(root,dir)),'下载目录位于共享空间，请先取消共享该目录')
  return await receiveChunks({r,res,s:owner,id:'sink',dir,get,reply,localSave:true})
  }
  if(host&&post&&api==='/create')return reply(await addFolder(get('old'),res))
  if(host&&post&&api==='/remove'){detachFolder(get('fid'));sendAll('folders');return reply(true)}
  if(host&&post&&api==='/codes')return reply(await setCodes(r,get))
  if(host&&api==='/security')return reply(post?control(get):summary())
- const s=host?owner:api==='/login'&&post?await admit(r,res):getSession(r)
- if(api==='/info'||api==='/login'){
- const ok=!!s&&(!!root||backs.has(r))
- if(api==='/login'&&ok){res.setHeader('X-LanPad-Duplex','1');res.setHeader('X-LanPad-Name',encodeURIComponent(os.hostname()))}
- if(host||ok&&post&&api==='/login')res.setHeader('Set-Cookie','lp'+port+'='+s.token+'; HttpOnly; Path=/; SameSite=Strict'+(r.socket.encrypted?'; Secure':''))
- return reply({host,ok,reverse:backs.has(r),docs:!!s?.docs,device:ok?os.hostname():'',folders:ok?[...folders].filter(([id])=>access(s,id)!=='-').map(([id,dir])=>({id,name:p.basename(dir),write:access(s,id)==='w',...(host?{path:dir}:{})})):[],room:ok?room:'',...(host?{locked,codes:codeStatus(),pin,fingerprint,approval:config.approval,urls:endpoints(),virtualOnly:!interfaces().some(x=>!x.virtual),path:root}:{})})
+ const login=post&&(api==='/login'||api==='/nearby-request'||api==='/nearby-confirm')
+ const s=host?owner:login?await admit(r,res,api!=='/login',api==='/nearby-confirm'):getSession(r)
+ if(api==='/info'||login){
+ const ok=!!s&&(!!root||backs.has(r)||s.method==='nearby')
+ if(login&&ok){res.setHeader('X-LanPad-Duplex','1');res.setHeader('X-LanPad-Name',encodeURIComponent(s.localLabel||os.hostname()))}
+ if(host||ok&&login)res.setHeader('Set-Cookie','lp'+port+'='+s.token+'; HttpOnly; Path=/; SameSite=Strict'+(r.socket.encrypted?'; Secure':''))
+ return reply({host,ok,reverse:backs.has(r),...(s?.localLabel?{nearbyLink:true}:{}),filesOnlySync:true,docs:!!s?.docs,device:(host||ok)?(s.localLabel||os.hostname()):'',folders:ok?[...folders].filter(([id])=>access(s,id)!=='-').map(([id,dir])=>({id,name:p.basename(dir),write:access(s,id)==='w',...(host?{path:dir}:{})})):[],room:ok?room:'',...(host?{locked,codes:codeStatus(),pin,fingerprint,platform,visible,alias:config.alias,nearby:offeringNearby(),approval:config.approval,urls:endpoints(),virtualOnly:!interfaces().some(x=>!x.virtual),path:root}:{})})
  }
+ if(s&&post&&api==='/logout'){revoke(s,'主动退出');return reply(true)}
  if(!s||!root)return reply('请重新连接',401)
  if(!['/list','/download','/preview','/mkdir','/rename','/delete','/upload','/chunks','/asset','/attach','/logout'].includes(api))return reply('拒绝访问',403)
  if(!budget(s,'requests',1800))return reply('已断开',429)
- if(api==='/logout'&&post){revoke(s,'主动退出');return reply(true)}
  const id=get('fid'),level=access(s,id),attachment=api==='/attach'||api==='/asset'
  if((attachment&&!s.docs)||((!attachment||id)&&(level==='-'||(!attachment&&post&&level!=='w')))){
  denied(s);return reply('没有此操作权限',403)
  }
  if(!s.owner&&post&&['/upload','/attach'].includes(api)&&(!r.headers['content-length']||+r.headers['content-length']>config.limit*1048576))return reply('单个上传文件超出主机限制',413)
- track(s,res,id)
+ track(s,res,id,attachment,post&&!attachment)
  if(api==='/attach'||api==='/asset'){
- const dir=file+'.assets',name=part(get('name'))
+ const dir=store.file+'.assets',name=part(get('name'))
  if(post&&api==='/attach'){
- let source
+ let source,sourceSize
  if(get('fid')){
  const base=folders.get(get('fid'))
  check(base&&fs.realpathSync(base)===base,'目录已变更')
  source=resolvePath(get('path'),base)
- check(fs.statSync(source).isFile()&&p.basename(source)===name,'请选择有效文件')
+ const stat=fs.statSync(source)
+ check(stat.isFile()&&p.basename(source)===name,'请选择有效文件')
+ if(!s.owner&&stat.size>config.limit*MiB)return reply('附件超出主机的单文件上限',413)
+ sourceSize=stat.size
  }
  fs.mkdirSync(dir,{recursive:true})
  const id=random(),out=p.join(dir,id)
- try{await pipeline(source?fs.createReadStream(source):r,fs.createWriteStream(out,{flags:'wx'}));check(s.owner||getSession(r)===s&&s.docs&&(!source||access(s,get('fid'))!=='-'));fs.writeFileSync(out+'.name',name)}catch(e){fs.rmSync(out,{force:true});throw e}
+ const abort=new AbortController()
+ const cancel=()=>abort.abort()
+ res.once('close',cancel)
+ try{
+  const input=source?fs.createReadStream(source):r
+  const target=fs.createWriteStream(out,{flags:'wx',mode:0o600,flush:true})
+  await pipeline(input,target,{signal:abort.signal})
+  check(!res.destroyed&&!stopping&&(s.owner||getSession(r)===s&&s.docs&&target.bytesWritten<=config.limit*MiB),'附件保存已中止')
+  if(source)check(access(s,get('fid'))!=='-'&&target.bytesWritten===sourceSize,'原文件或授权已变更')
+  fs.writeFileSync(out+'.name',name,{flag:'wx',mode:0o600})
+ }catch(e){
+  fs.rmSync(out,{force:true})
+  throw e
+ }finally{res.off('close',cancel)}
  return reply({id,name})
  }
  const id=get('id');check(/^[a-f0-9]{48}$/.test(id));const out=p.join(dir,id)
@@ -721,10 +972,10 @@ async function handler(r,res){
  }
  if(api==='/list'){
  check(fs.statSync(path).isDirectory())
- return reply(fs.readdirSync(path,{withFileTypes:true}).flatMap(e=>{
- try{part(e.name);if(!e.isDirectory()&&!e.isFile())return []
- const s=fs.lstatSync(p.join(path,e.name));if(s.isFile()&&s.nlink>1)return [];return [{name:e.name,dir:e.isDirectory(),size:s.size,time:s.mtimeMs}]}catch{return []}
- }))
+ const rows=await directoryReader.list(path,visibleName,res)
+ if(res.destroyed)return
+ check((s.owner||getSession(r)===s)&&access(s,id)!=='-'&&folders.get(id)===folder&&fs.realpathSync(folder)===folder&&resolvePath(get('path'),folder)===path,'目录或授权已变更')
+ return reply(rows)
  }
  if(api==='/download'||api==='/preview')return await stream(r,res,path,p.basename(path),api==='/preview')
  check(post)
@@ -739,48 +990,88 @@ async function handler(r,res){
  check(!fs.lstatSync(target,{throwIfNoEntry:false}),'已有同名文件，请换个名称')
  if(api==='/upload'){
  const tmp=p.join(path,'.lanpad-'+random())
- try{await pipeline(r,fs.createWriteStream(tmp,{flags:'wx'}));check(!res.destroyed&&(s.owner||getSession(r)===s)&&access(s,get('fid'))==='w'&&folders.get(get('fid'))===folder&&!fs.lstatSync(target,{throwIfNoEntry:false}),'目录已变更或同名文件已存在');fs.renameSync(tmp,target)}finally{fs.rmSync(tmp,{force:true})}
+ try{
+  const output=fs.createWriteStream(tmp,{flags:'wx',mode:0o600,flush:true})
+  await pipeline(r,output)
+  check(!res.destroyed&&!stopping&&(s.owner||getSession(r)===s&&output.bytesWritten<=config.limit*MiB)&&access(s,id)==='w'&&folders.get(id)===folder&&resolvePath(get('path'),folder)===path,'目录或授权已变更')
+  publish(tmp,target)
+ }finally{fs.rmSync(tmp,{force:true})}
  }else if(api==='/mkdir')fs.mkdirSync(target)
  else if(api==='/rename'&&path!==folder)fs.renameSync(path,target)
  else throw Error('操作无效')
  }
- for(const c of clients)if(c.readyState===1&&access(c.user,id)!=='-')c.send('files');reply(true)
- }catch(e){if(!res.headersSent)reply(e.code?'操作失败，请检查文件名、磁盘空间和读写权限':e.message,400);else res.destroy()}
+ filesChanged(id,api==='/delete'||api==='/rename'?p.dirname(path):path);reply(true)
+ }catch(e){
+  if(res.destroyed||res.writableEnded)return
+  if(res.headersSent)return res.destroy()
+  const reasons={
+   EEXIST:'已有同名文件，请先重命名',
+   ENOENT:'文件或目录已变更，请刷新后重试',
+   ENOSPC:'磁盘空间不足，请清理后重试',
+   EACCES:'无法访问文件，请检查系统读写权限',
+   EPERM:'系统暂时无法读写该文件，请检查文件占用和权限',
+   EBUSY:'文件正在使用中，请关闭后重试',
+   ENAMETOOLONG:'文件名或路径过长，请缩短名称后重试'
+  }
+  reply(e.code?reasons[e.code]||'操作失败，请检查文件名、磁盘空间和读写权限':e.message,400)
+ }
 }
 const wss=new WebSocketServer({noServer:true,maxPayload:32*1024*1024})
 function upgrade(r,s,h){
- if(locked&&!local(r))return s.destroy()
+ if(stopping||locked&&!local(r))return s.destroy()
  const user=getSession(r)
- const prox=/^\/peer\/([a-f0-9]{48})(\/sync\/[a-f0-9]{64}\.yjs)$/.exec(r.url)
+ const prox=/^\/peer\/([a-f0-9]{48})(\/sync\/[a-f0-9]{64}\.yjs(?:\?files=1)?)$/.exec(r.url)
  if(r.url==='/cross-presence'&&trusted(r)&&r.socket.encrypted)return cross.accept(r,s,h)
  if(r.url==='/return-files'&&trusted(r)&&r.socket.encrypted&&user&&!user.owner&&!user.cut&&r.headers.origin===origin(r))return wss.handleUpgrade(r,s,h,ws=>acceptReturn(user,ws))
  if(prox&&local(r)&&user===owner&&peers.has(prox[1])&&!peers.get(prox[1]).reverse&&r.headers.origin===origin(r))return bridge(r,s,h,peers.get(prox[1]),prox[2])
- if(!root||r.url!=='/sync/'+room||!trusted(r)||!user||r.headers.origin!==origin(r))return s.destroy()
- wss.handleUpgrade(r,s,h,c=>{
- c.user=user;clients.add(c);c.alive=true;c.on('pong',()=>c.alive=true)
- c.on('error',()=>c.terminate())
- c.on('close',()=>{clients.delete(c);sendAll('count'+clients.size)})
- c.on('message',(b,binary)=>{
- try{
- if(!user.owner&&!sessions.has(user.token))return c.terminate()
- if(!binary||!user.docs||![1,2].includes(b[0])){denied(user);return}
- if(!budget(user,'updates',1500))return
- 
- if(b[0]===1){Y.applyUpdate(db,b.subarray(1));for(const other of clients)if(other!==c&&other.user.docs)other.send(b);c.pending=true;c.serial=(c.serial||0)+1}
- if(b[0]===2){c.presence=b;for(const other of clients)if(other!==c&&other.user.docs)other.send(b)}
- }catch{revoke(user,'同步格式异常，已断开');c.close()}
- })
- if(user.docs)c.send(Buffer.concat([Buffer.from([0]),Y.encodeStateAsUpdate(db)]))
- else c.send('limited')
- for(const other of clients)if(user.docs&&other.presence)c.send(other.presence)
- sendAll('count'+clients.size)
+ // A new installation has no document store yet. The local window can
+ // still receive approval notifications and show a request immediately.
+ if(r.url==='/request-notices'&&local(r)&&user===owner&&r.headers.origin===origin(r)){
+  return wss.handleUpgrade(r,s,h,c=>{
+   waitingPanels.add(c);c.on('close',()=>waitingPanels.delete(c))
+   c.on('message',()=>c.terminate());c.on('error',()=>c.terminate())
+   if(pending.size)c.send('requests')
+  })
+ }
+ const filesOnly=r.url==='/sync/'+room+'?files=1'
+ if((!filesOnly&&r.url!=='/sync/'+room)||!trusted(r)||!user||r.headers.origin!==origin(r))return s.destroy()
+ if(!root&&(user.method!=='nearby'||user.docs))return s.destroy()
+ wss.handleUpgrade(r,s,h,c=>channel.join(c,user,filesOnly,store))
+}
+let saving=false,retryAt=0
+setInterval(async()=>{
+ if(!store||saving||stopping||Date.now()<retryAt)return
+ saving=true
+ try{acknowledge(await store.save())}
+ catch{retryAt=Date.now()+2000;channel.saveError()}
+ finally{saving=false}
+},350)
+setInterval(channel.heartbeat,15000)
+function stop(){
+ if(stopping)return stopping
+ cancelPicker()
+ stopping=(async()=>{
+  try{acknowledge(await store?.flush())}
+  catch{
+   stopping=null
+   channel.saveError()
+   throw Error('协作文档未能保存。请检查磁盘空间和写入权限，或先导出文档。')
+  }
+  setTimeout(()=>process.exit(0),200)
+ })()
+ return stopping
+}
+function requestShutdown(){
+ stop().catch(error=>{
+  if(process.parentPort)process.parentPort.postMessage({type:'shutdown-error',message:error.message})
+  else console.error(error.message)
  })
 }
-setInterval(()=>{try{save();for(const c of clients)if(c.pending){c.pending=false;c.send('saved'+c.serial)}}catch{sendAll('error')}},350)
-setInterval(()=>{for(const c of clients){if(!c.alive){revoke(c.user,'心跳超时，自动断开');c.terminate()}else{c.alive=false;c.ping()}}},15000)
-function stop(){cancelPicker();save();setTimeout(()=>process.exit(),200)}
-process.on('SIGINT',stop);process.on('SIGTERM',stop)
-if(process.parentPort&&process.env.LANPAD_DESKTOP==='1')process.parentPort.on('message',event=>{if(event.data?.type==='shutdown')stop()})
+process.on('SIGINT',requestShutdown);process.on('SIGTERM',requestShutdown)
+if(process.parentPort&&process.env.LANPAD_DESKTOP==='1')process.parentPort.on('message',event=>{
+ if(event.data?.type==='shutdown')requestShutdown()
+ if(event.data?.type==='force-shutdown')process.exit(0)
+})
 async function createCert(ips){
  return require('selfsigned').generate([{name:'commonName',value:'LanPad'}],{keyType:'ec',curve:'P-256',algorithm:'sha256',extensions:[{name:'subjectAltName',altNames:[...new Set(['127.0.0.1',...ips])].map(ip=>({type:7,ip}))}]})
  }
@@ -801,7 +1092,7 @@ async function launch(){
    if(ips.join()!==preferred().join())return
    const fp=new crypto.X509Certificate(next.cert).fingerprint256.replaceAll(':','')
    secure.setSecureContext({key:next.private,cert:next.cert,minVersion:'TLSv1.2'})
-   certified=ips;fingerprint=fp;renew()
+   certified=ips;fingerprint=fp;clearNearby();renew()
    for(const q of pending.values())q.finish(false)
    log('网络地址已变化，已更新连接地址、证书及限时码')
   }catch{log('无法更新网络地址，请重启同桌')}finally{networkBusy=false}
@@ -810,21 +1101,23 @@ async function launch(){
  for(const srv of [secure,desktop]){
  srv.on('upgrade',upgrade);srv.headersTimeout=15000;srv.requestTimeout=1800000;srv.maxConnections=200
  }
- secure.on('error',e=>{if(e.code==='EADDRINUSE'&&port<17699)secure.listen(++port,'0.0.0.0');else throw e})
- secure.once('listening',()=>desktop.listen(0,'127.0.0.1',()=>{
- localPort=desktop.address().port
- discover=require('./discovery')(()=>({visible:visible&&!locked,fp:fingerprint,port,type:process.platform==='win32'?'Windows':'Mac',ready:!!root&&!!(codes.auto||codes.verifier)}))
+ secure.on('error',e=>{if(e.code==='EADDRINUSE'&&port<17699)secure.listen(++port,bindAddress);else throw e})
+ secure.once('listening',async()=>{
+ localPort=await require('./window-listener')(desktop)
+ const testDiscovery=loopbackOnly&&process.env.LANPAD_TEST_DISCOVERY==='1'
+ const status=()=>({visible:visible&&!locked,fp:fingerprint,port,type:platform,alias:config.alias,ready:!!root&&!!(codes.auto||codes.verifier),nearby:offeringNearby()})
+ discover=loopbackOnly&&!testDiscovery?async()=>[]:require('./discovery')(status,testDiscovery?{peer:Number(process.env.LANPAD_TEST_PEER_PORT)}:null)
  const url='http://127.0.0.1:'+localPort+'/?launch='+random().slice(0,8)+'#'+admin
  if(process.parentPort&&process.env.LANPAD_DESKTOP==='1'){
   process.parentPort.postMessage({type:'ready',url})
   return
  }
- if(process.env.LANPAD_TEST){if(process.env.LANPAD_TEST!=='empty'){start(process.env.LANPAD_TEST);folders.set(random().slice(0,16),root)}console.log(url,pin,'127.0.0.1:'+port);return}
- if(process.env.LANPAD_PORTABLE)console.log('同桌 5.5.0 · 共享期间请保留此窗口，按 Control+C 退出。')
+ if(process.env.LANPAD_TEST){if(process.env.LANPAD_TEST!=='empty'){start(sharedFolder(process.env.LANPAD_TEST));folders.set(random().slice(0,16),root)}console.log(url,pin,'127.0.0.1:'+port);return}
+ if(process.env.LANPAD_PORTABLE)console.log('同桌 · 共享期间请保留此窗口，按 Control+C 退出。')
  else{console.log('LanPad',url);console.log('Keep this window open while sharing. Press Ctrl+C to stop.')}
  if(process.platform==='win32'&&!process.env.LANPAD_DESKTOP)cp.execFile('rundll32.exe',['url.dll,FileProtocolHandler',url])
  else if(!process.env.LANPAD_DESKTOP)cp.execFile('/usr/bin/open',[url])
- }))
- secure.listen(port,'0.0.0.0')
+ })
+ secure.listen(port,bindAddress)
 }
 launch()

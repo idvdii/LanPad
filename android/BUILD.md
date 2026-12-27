@@ -1,58 +1,104 @@
-# 同桌 LanPad 安卓端 5.5.0
+# 同桌 LanPad 安卓端构建 · 5.6.0-rc.4
 
-这是单 APK 的安卓客户端工程。主界面、文件选择、相机和传输使用原生 Android API。协作页使用离线打包的 Quill 和 Yjs，可以和电脑端共享实时文本与文档。连接由手机发起，手机本身不开放网络监听端口。
+从完整源码根目录运行以下命令。构建脚本结束后会返回调用目录，失败时也会恢复，便于接着运行验证和跨端测试。手机在 Android 12 及以上可[直接连接电脑或安卓手机](../docs/附近设备互连.md)。Android 8 至 11 仍可用二维码、直连码和手动方式连接电脑。
 
-## Windows 构建
+以下命令均从包含 `android` 和 `desktop` 的**完整源码根目录**执行。在 Windows 上使用 PowerShell 7。每个 PowerShell 脚本都用 `pwsh -File` 启动，避免脚本内的目录切换影响下一步。
 
-构建需要 PowerShell 7、Android SDK Platform 37.0、Build Tools 36.0.0，以及带 javac 和 keytool 的 JDK。本次使用 Android Studio 的 JBR 25。把 JAVA_HOME 和 ANDROID_HOME 指向相应安装目录后，在解压出的项目根目录执行以下命令。
+## 准备工具
 
-```powershell
-& .\app\build.ps1
-& .\sign.ps1
-& .\verify.ps1
-```
-
-构建会把中间文件存放在 build 下的独立目录，build\aligned.apk 还没有签名，手机请使用 build\LanPad.apk。单独的验证脚本支持 -Apk 参数检查指定包，-ExpectedSigner 可核对签名证书 SHA-256。版本号和版本名称位于 app\AndroidManifest.xml，后续升级请递增 versionCode。
-
-首次运行 sign.ps1 将在项目的 private 目录生成独立的 PKCS12 密钥，密码文件通过当前 Windows 用户账户保护。后续覆盖升级必须沿用同一把密钥。请妥善保护签名材料，注意单独复制这两个文件到另一账户或重装系统后并不保证可以读取密钥。该源码包不分发签名材料。解压后新生成的密钥无法覆盖此前交付的签名测试包。
-
-## 外部依赖
-
-app\lib 随附编译用 JAR。app\assets 内已有打包后的编辑器、文档预览器和开源许可，日常编译无需 Node 或网络。改动 app\editor 的源码后才需要 Node 和 npm 重新生成离线资源。
+- 安装 Android SDK Platform 37.0 和 Build Tools 36.0.0。默认读取 `platforms/android-37.0/android.jar` 和 `build-tools/36.0.0/`。
+- 使用含 `java`、`javac`、`jar` 和 `keytool` 的 JDK。本轮使用 Android Studio 的 JBR 25。请按本机实际位置设置以下变量。
 
 ```powershell
-Push-Location app\editor
-npm ci
-npm run build
-Pop-Location
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 ```
 
-第三方库及许可见 app\assets\licenses.txt。依赖包括 ZXing、OkHttp、Okio、Kotlin 标准库、Lucide、Quill、Yjs、fflate、CFB、Marked 和 DOMPurify。修改 OkHttp 或 Okio 版本后，应复测手机反向只读共享的响应头、完整下载、范围下载及停止授权。该功能使用了 OkHttp 的 HTTP/2 内部实现。
+[清单](app/AndroidManifest.xml)指定版本名 `5.6.0-rc.4`、版本号 `50594`、最低 API 26、目标 API 37。工程附带 `app/lib/` 中的 JAR 与 `app/assets/` 中的离线网页和许可。只改 Java 或 Android 原生资源时，有上述本地工具即可编译，无需 Gradle、Node.js 或联网。
 
-## 连接与权限
+## 附近连接的依赖
 
-* 使用电脑限时二维码、直连码或局域网地址和连接码。电脑配对码 LP54 只用于两台电脑之间的主动配对。
-* 登录凭据仅在内存使用。手机记录上一次连接的地址和电脑名称，可在设备页清除。对外共享目录使用系统文件选择器，只允许对方浏览和读取。
-* 手机连接一次限一台电脑。同网段设备使用 LPD2 搜索。不同网段请使用可访问的局域网地址扫码或输入连接码。网络不通或路由器开启隔离时无法建立直连。
-* 连接信息需要以实际电脑显示为准。调试文件请使用独立样例目录。移动端没有内置测试账号、固定的服务器地址或自动审批。
+- [OkHttp TLS 4.12.0](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-tls/4.12.0/) 与现有 OkHttp 版本一致。`app/lib/okhttp-tls.jar` 用于创建当前设备的临时证书。SHA-256 为 `969896cca029c2bb436cbdf7dc325de0f27e5629e246f3920c9b6c2f6be63af4`。许可同时记录在 [notice.txt](app/licenses/notice.txt) 与[离线许可页](app/assets/licenses.txt)。
+- 免扫码的核对数字依赖 Android 12 起提供的 [SSLSockets API](https://developer.android.com/reference/android/net/ssl/SSLSockets)。缺少可用接口时不降级为无核对连接。
+- 手机停留在「设备」页时使用 [Wi-Fi 组播锁](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock)。设备确认连接后和打开目录共享期间使用 [connectedDevice 类型前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)。两者生命周期独立，断开后结束连接服务。
+- [双手机与电脑联调](../desktop/tests/README.md#9-手机与电脑手机与手机)使用两台专用 Android 15 模拟器。仅联调电脑时会单独编译 `qa/VirtualLan.java`，它不属于应用源码。
 
-## 预览和文档
+## 并排试用
 
-编辑器与预览器的公共代码在 app/editor/shared 内，和桌面项目的 shared 目录一致。两者都作为本地静态资源编译进 APK。预览器没有原生脚本接口，文件按当前连接权限读取。编辑器只请求经过校验的附件地址，图片小于等于 24 MB 时尝试在正文显示，较大的图片可点原图。通过系统文件选择器插入文档的附件需有明确长度且不超过 64 MB，同时受电脑端的上传限制。
+先在本机检查纯 Java 逻辑，再生成可安装的试用 APK。后一条命令会编译、签名并验证试用包。
 
-图片与 PDF 的预览上限为 96 MB，Office 为 48 MB，纯文本、Markdown、CSV、TSV 为 8 MB。图片按内存和分辨率限制解码。视频与音频由 Android 媒体组件处理，使用 HTTPS 范围请求，每次最多 512 KiB，保留最近 5 个分块。文档解码、图片和 PDF 会使用应用私有缓存，关闭预览或下次启动时清理。常规文档预览和协作编辑使用 Android System WebView。无可用 WebView 时，OfflineReader 会尝试读取文本、Markdown、DOCX、PPTX、XLSX 的基本内容。简版以文字为主，最多读取约 160 万字节文本或 20 MiB 的 Office 内部数据，图片会缩小显示。协作文档编辑仍需 WebView。
+```powershell
+pwsh -File ./android/qa/run.ps1 -Benchmark -PhoneShare
+pwsh -File ./android/qa/preview.ps1
+```
 
-表格在共享文档中保留独立编号，行列、样式和单元格内容经由 Yjs 同步。每张表最多 120 行、24 列，每格最多 8192 个字符。需把同一份文档的编辑端都升级到 5.5.0 或更高版本再使用新格式。
+| 项目 | 试用包 | 正式包名的构建 |
+| --- | --- | --- |
+| 桌面图标名称 | 同桌试用 | 同桌 |
+| Android 包名 | `cn.lanpad.mobile.preview` | `cn.lanpad.mobile` |
+| 签名后文件 | `android/build/preview/LanPad-preview.apk` | `android/build/LanPad.apk` |
+| 签名材料 | `android/build/preview/preview.p12` | `android/private/` |
 
-## 本机文件工具
+[试用脚本](qa/preview.ps1)首次运行时自动生成本地测试密钥，口令在脚本中公开，仅用于试用。它不会读取正式签名材料。试用包可以和正式包同时安装。若重新生成了试用密钥，旧试用包通常无法直接覆盖升级，请先保留需要的试用数据。
 
-文件工具使用 Android 系统提供的加解密接口，兼容桌面 5.4 的 LANPAD02 格式。旧格式 LANPAD01 请用电脑端打开。处理时会在应用缓存内创建临时副本，成功后由系统选择器指定另存位置。保存、取消或重新启动应用时清理临时副本。请为大文件预留足够空间。通过系统分享时只把所选文件的临时读取权限交给接收应用。
+[JVM 检查](qa/run.ps1)默认只需 JDK，覆盖文件名、排序、搜索、任务状态、文档同步、读取范围、文本分页、局域网协议和申请限流。加 `-PhoneShare` 会使用 SDK 生成当前资源索引、重新编译 Java 源码，再检查只读共享的路径、分段读取及撤权。该组不运行 Android 系统，真正的文件夹授权与下载另见[双模拟器测试](../desktop/tests/README.md)。`-Benchmark` 额外比较 20,000 个条目上的连续 8 次查询。该结果不含建索引、网络或手机绘制时间。
 
-## 发布前回归
+## 使用正式包名
 
-1. 使用 verify.ps1 检查包名、启动入口、资源、签名、对齐和通用 APK 结构。
-2. 在 Android 8、15、17 等测试环境进行全新安装、启动和同签名覆盖升级。测试相机和附近设备权限被拒绝、重新授权后的连接流程。
-3. 用独立测试目录检查电脑审批、只读和读写切换、大小文件互传、媒体预览、撤销目录及文档权限、手机端停止共享。
-4. 检查从安卓文件管理器分享到同桌时是否要求用户确认，导出到系统分享时排除同桌自身。
-5. 在电脑和安卓之间双向验证中文文件名及跨分块的文件副本。通过 SHA-256 对照原件和还原件，确认两者一致。
-6. Android 8 和 9 使用系统保存窗口。在窗口停留超过 10 秒，确认下载成功并核对文件内容。另测失败后的重新选址和取消。读取请求可在连接失效时自动重连，写入操作保留原有审批和分块确认流程。
+[构建脚本](app/build.ps1)生成已对齐、未签名的 `android/build/aligned.apk`，该文件不能直接安装。
+
+```powershell
+pwsh -File ./android/app/build.ps1
+```
+
+如需覆盖升级已有应用，请先确认原签名材料和预期的签名证书指纹。首次运行[签名脚本](sign.ps1)时，若未找到现有密钥和口令文件，脚本会在 `android/private/` 创建 `lanpad-release.p12` 和 `sign.dpapi`。新密钥无法替代原发布密钥。口令文件依赖当前 Windows 用户的保护机制，跨账户或重装系统后可能无法解密。请独立备份并验证可恢复性，不要把签名材料交付或提交到 Git。
+
+确认签名身份后按顺序运行，每一步成功后再继续。
+
+```powershell
+pwsh -File ./android/sign.ps1
+pwsh -File ./android/verify.ps1
+```
+
+[验证脚本](verify.ps1)检查包名、版本、启动入口、API 级别、离线资源、通用 APK 结构、对齐及 v2/v3 签名，并分别输出证书指纹和 APK 文件摘要。通过 `-ExpectedSigner` 传入原发布证书的 SHA-256 指纹可核对身份。对试用 APK 独立复检时要同时提供 `-Preview` 和 `-Apk`。
+
+```powershell
+pwsh -File ./android/verify.ps1 -Preview -Apk ./android/build/preview/LanPad-preview.apk
+```
+
+升级时同步递增清单中的版本号和桌面端 `package.json` 的 `lanpadBuild`，保持版本名与两端 npm 项目及锁文件一致。若单次构建用 `-Code` 覆盖了版本号，验证时也要传入相同的 `-Code`。`qa/preview.ps1` 使用清单版本，不接受该参数。
+
+## 修改编辑器或预览器
+
+仅在调整 `android/app/editor/`、`desktop/shared/` 或相应依赖时执行。完整源码以 `desktop/shared/` 为共享模块来源。先核对差异，确认可以覆盖手机端副本时才运行 `--write`。
+
+```powershell
+node ./android/app/editor/sync-shared.cjs
+```
+
+若桌面端的共享源码更新且已核对差异，执行 `node ./android/app/editor/sync-shared.cjs --write`。手机端独有文件需要人工核对。接下来用 Node.js 24 和 npm 构建。
+
+```powershell
+npm --prefix ./android/app/editor ci --ignore-scripts --no-audit --no-fund
+npm --prefix ./android/app/editor run build
+```
+
+首次安装需要 npm 包或完整的本机缓存。[bundle.cjs](app/editor/bundle.cjs)会核对两端共享源码，重写 `app/assets/editor.html`、`preview.html` 和 `licenses.txt`。检查并提交生成文件的实际差异，再重新构建 APK。只执行 `app/build.ps1` 会直接打入现有离线资源。共享模块变更还需[重建桌面端](../desktop/BUILD.md)并执行[跨端回归](../desktop/tests/README.md)。
+
+## 发布前实机检查
+
+- 分别验证最低支持系统、常用版本和目标系统的全新安装与同签名升级。检查相机、局域网和通知权限拒绝后的提示、重新授权及取消连接。
+- 用隔离目录检查授权、撤销、网络中断与传输重试。Android 8、9 保存位置选择停留超过 10 秒后再继续，检查中断、重新选址和目标文件内容。
+- 使用中文文件名、空文件和跨分块样本，逐字节或用 SHA-256 比对传输前后的副本。检查系统分享进入应用后的确认及分享目标。
+- 测试系统 WebView 中的输入法、协作与媒体预览。升级 OkHttp 或 Okio 后，重点复查[反向共享](app/src/cn/lanpad/mobile/ReturnChannel.java)的完整下载、范围读取和停止共享，该模块使用了 OkHttp 的内部 HTTP/2 接口。
+
+以上项目用于发布前验收。已验证的范围见[验证记录](../docs/验证记录.md)。
+
+
+## 检查离线资源是否过期
+
+装好手机编辑器的锁定依赖后，在源码根目录执行 `npm --prefix ./android/app/editor run check`。它只在内存中生成新内容，逐字节核对编辑页、预览页和许可文件。如有差异，先检查源文件和依赖，再重新构建离线资源。正常编译 APK 不额外要求安装 Node.js。
+
+## 测试用的简版阅读程序
+
+在专用模拟器上验证系统 WebView 无法创建时的行为，可执行 `pwsh -File ./android/qa/preview.ps1 -ReaderProbe`。这个命令在 `android/build/reader-probe/` 生成独立的 `LanPad-reader-probe.apk`，包名为 `cn.lanpad.mobile.preview.reader`。只在这个测试程序的进程中关闭 WebView，要求 API 28 或更高。与普通试用包分开签名，不进入交付目录。测试方法见[回归说明](../desktop/tests/README.md#6-简版阅读回归)。

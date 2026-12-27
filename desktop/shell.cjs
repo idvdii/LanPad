@@ -2,7 +2,7 @@
 const {app,BrowserWindow,Menu,dialog,session,utilityProcess,nativeImage}=require('electron')
 const path=require('node:path')
 const mac=process.platform==='darwin'
-const title='同桌 · LanPad'
+const title='同桌 · LanPad '+app.getVersion()
 app.setName('同桌')
 if(!mac)app.setAppUserModelId('cn.lanpad.desktop')
 const profile=path.join(process.platform==='win32'&&process.env.APPDATA||app.getPath('appData'),'LanPad Desktop')
@@ -16,13 +16,83 @@ function fail(message){
  shutdown()
 }
 function reveal(){if(win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus()}}
-function shutdown(){
- if(exiting)return
- exiting=true;clearTimeout(timer)
- if(!service){app.quit();return}
- if(win&&!win.isDestroyed())win.hide()
- try{service.postMessage({type:'shutdown'})}catch{}
- setTimeout(()=>{try{service?.kill()}catch{}app.quit()},2800).unref()
+// A close request must leave the editor alive until the service confirms its
+// last snapshot. Only a deliberate force quit may abandon pending writes.
+let closing=false,closeTimer=null,slowPrompt=false,activeDownloads=0
+const liveWindow=()=>win&&!win.isDestroyed()
+function finish(){
+ clearTimeout(timer);clearTimeout(closeTimer)
+ exiting=true
+ if(liveWindow())win.destroy()
+ app.quit()
+}
+function resume(){
+ clearTimeout(closeTimer)
+ closing=false
+ if(liveWindow()){
+  win.setEnabled(true)
+  if(!win.isVisible())win.show()
+  if(!win.webContents.isDestroyed())win.webContents.executeJavaScript('window.lanPadClosing?.(false)').catch(()=>{})
+ }
+}
+function forceExit(){
+ if(!service)return finish()
+ closing=true
+ try{service.postMessage({type:'force-shutdown'})}catch{}
+ clearTimeout(closeTimer)
+ closeTimer=setTimeout(()=>{try{service?.kill()}catch{}finish()},3000)
+}
+async function notice(options){
+ if(liveWindow())return dialog.showMessageBox(win,options)
+ return dialog.showMessageBox(options)
+}
+async function slowSave(){
+ if(!closing||exiting||!service||slowPrompt)return
+ slowPrompt=true
+ try{
+  const {response}=await notice({type:'warning',buttons:['继续等待','强制退出'],defaultId:0,cancelId:0,
+   message:'仍在等待本机服务保存',detail:'强制退出可能丢失最近的修改并中断传输。'})
+  if(!closing||exiting||!service)return
+  if(response===1)forceExit()
+  else closeTimer=setTimeout(slowSave,20000)
+ }finally{slowPrompt=false}
+}
+async function failedSave(message){
+ clearTimeout(closeTimer)
+ if(!closing||exiting)return
+ if(liveWindow())win.setEnabled(true)
+ const {response}=await notice({type:'error',message:'无法保存协作文档',detail:message+' 强制退出将丢弃尚未保存的修改。',
+  buttons:['返回工作区','重试保存','强制退出'],defaultId:0,cancelId:0})
+ if(exiting||!service)return
+ if(response===2)return forceExit()
+ resume()
+ if(response===1)shutdown()
+}
+async function shutdown(){
+ if(exiting||closing)return
+ if(!service)return finish()
+ closing=true;clearTimeout(timer)
+ if(liveWindow()&&!starting&&!win.webContents.isCrashed()){
+  // Allow one normal save cycle before presenting an interruption warning.
+  const pending=await Promise.race([
+   win.webContents.executeJavaScript('window.lanPadClosing?.(true)').catch(()=>null),
+   new Promise(ok=>setTimeout(()=>ok(null),2600))
+  ])
+  if(exiting||!service)return
+  if(!pending||pending.edits||pending.jobs||activeDownloads){
+   let detail=pending?'':'目前无法确认编辑和传输状态。'
+   if(pending?.edits)detail+='有尚未确认保存的文档。请等待同步或先导出副本。'
+   if(pending?.jobs||activeDownloads)detail+='还有未结束的传输，退出将中断任务。'
+   const {response}=await notice({type:'warning',message:'仍有未完成的操作',detail,
+    buttons:['返回工作区','仍要退出'],defaultId:0,cancelId:0})
+   if(response!==1)return resume()
+  }
+ }
+ if(exiting||!service)return
+ if(liveWindow())win.setEnabled(false)
+ closeTimer=setTimeout(slowSave,12000)
+ try{service.postMessage({type:'shutdown'})}
+ catch{await failedSave('未能联系本机服务，请重试。')}
 }
 function menu(){
  const edit={label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]}
@@ -41,6 +111,8 @@ function open(url){
  })
  ses.setPermissionCheckHandler((wc,permission,origin)=>origin===readyURL&&permission==='clipboard-sanitized-write')
  ses.on('will-download',(_,item)=>{
+  activeDownloads++
+  item.once('done',()=>{activeDownloads--})
   // Keep the normal Save dialog for exported documents and downloaded attachments.
   item.setSaveDialogOptions({title:'保存到电脑',defaultPath:path.join(app.getPath('downloads'),path.basename(item.getFilename()||'同桌文件'))})
  })
@@ -61,13 +133,20 @@ function open(url){
  })
  wc.on('render-process-gone',()=>{if(!exiting)fail('窗口进程意外停止，请重新打开同桌。')})
  win.on('page-title-updated',e=>e.preventDefault())
- win.on('closed',()=>{win=null;shutdown()})
+ win.on('focus',()=>{if(liveWindow())win.flashFrame(false)})
+ win.on('close',event=>{
+  if(!exiting){event.preventDefault();shutdown()}
+ })
+ win.on('closed',()=>{win=null;if(!exiting)shutdown()})
  win.once('ready-to-show',()=>{starting=false;clearTimeout(timer);reveal()})
  win.loadURL(url).catch(()=>fail('无法连接本机服务，请稍后重试。'))
 }
 async function handle(msg){
  if(!msg||exiting||!service)return
+ if(msg.type==='shutdown-error')return failedSave(msg.message)
+ if(closing)return
  if(msg.type==='ready'&&starting&&!win){try{open(msg.url)}catch{fail('无法打开独立窗口。请确认已完整解压并重新启动。')}return}
+ if(msg.type==='requests'){if(liveWindow())win.flashFrame(!!msg.pending&&!win.isFocused());return}
  if(msg.type!=='folder'||!win||!Number.isInteger(msg.id))return
  const result={type:'picked',id:msg.id}
  if(choosing){result.error='请先完成当前选择';service.postMessage(result);return}
@@ -87,6 +166,7 @@ else{
  app.whenReady().then(()=>{
   const env={...process.env,LANPAD_DESKTOP:'1'}
   for(const k of ['LANPAD_TEST','LANPAD_QUEUE','LANPAD_PORTABLE','NODE_OPTIONS','ELECTRON_RUN_AS_NODE'])delete env[k]
+  if(env.LANPAD_LOOPBACK_ONLY!=='1'){delete env.LANPAD_TEST_DISCOVERY;delete env.LANPAD_TEST_PEER_PORT}
   timer=setTimeout(()=>fail('服务启动超时，请确认本机允许同桌访问局域网。'),35000)
   service=utilityProcess.fork(path.join(__dirname,'main.cjs'),[],{env,serviceName:'同桌局域网服务',stdio:'pipe'})
   service.stdout?.resume();service.stderr?.resume()
@@ -94,7 +174,7 @@ else{
   service.once('exit',code=>{
    service=null
    if(!exiting&&(starting||code!==0)){fail('同桌服务未能正常运行。请关闭其他同桌窗口后重试，避免同时共享同一目录。');return}
-   exiting=true;app.quit()
+   finish()
   })
  }).catch(()=>fail('无法启动同桌本机服务。请完整解压应用，再打开同桌。'))
 }

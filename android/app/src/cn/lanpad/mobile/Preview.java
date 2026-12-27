@@ -19,19 +19,11 @@ import static cn.lanpad.mobile.Ui.*;
 
 /** One viewer for files in a desktop share and documents' attachment copies. */
 final class Preview extends Dialog {
-    static final int NONE=0,IMAGE=1,VIDEO=2,AUDIO=3,TEXT=4,OFFICE=5,PDF=6;
+    static final int NONE=FileInfo.NONE,IMAGE=FileInfo.IMAGE,VIDEO=FileInfo.VIDEO,AUDIO=FileInfo.AUDIO,
+        TEXT=FileInfo.TEXT,OFFICE=FileInfo.OFFICE,PDF=FileInfo.PDF;
     static final int BLACK=0xff0c1216;
     static int kind(String name){
-        int dot=name.lastIndexOf('.');
-        if(dot<0)return NONE;
-        String ext=name.substring(dot+1).toLowerCase(Locale.ROOT);
-        if(ext.matches("png|jpe?g|gif|webp|bmp|avif|heif|heic"))return IMAGE;
-        if(ext.matches("mp4|m4v|mov|webm|ogv|mkv|3gp|avi|ts|m2ts|mpg|mpeg"))return VIDEO;
-        if(ext.matches("mp3|m4a|ogg|flac|wav|aac|opus"))return AUDIO;
-        if(ext.equals("pdf"))return PDF;
-        if(ext.matches("docx?|dotx|docm|rtf|odt|wps|pptx?|ppsx?|potx|pptm|odp|dps|xlsx?|xlsm|ods|et"))return OFFICE;
-        if(ext.matches("txt|text|md|markdown|mdown|log|ini|conf|csv|tsv|json|jsonl|xml|yaml|yml|toml|srt|vtt|html?|css|js|jsx|mjs|cjs|tsx|vue|py|java|kt|go|rs|sql|sh|c|cc|cpp|h|hpp|cs|php|rb|bat|ps1|properties|gradle|tex|lua|svg"))return TEXT;
-        return NONE;
+        return FileInfo.kind(name);
     }
     static final class Item {
         final String name,route;
@@ -55,7 +47,7 @@ final class Preview extends Dialog {
         open(a,l,Collections.singletonList(new Item(name,-1,url,save)),0,true);
     }
     static void open(MainActivity a,Lan l,List<Item> items,int pos,boolean doc){
-        if(a.isFinishing()||a.isDestroyed()||a.link!=l||items.isEmpty())return;
+        if(a.isFinishing()||a.isDestroyed()||a.link!=l||l.closed||pos<0||pos>=items.size())return;
         if(a.preview!=null)a.preview.dismiss();
         a.quiet();
         Preview v=new Preview(a,l,items,pos,doc);a.preview=v;
@@ -116,7 +108,12 @@ final class Preview extends Dialog {
         setOnDismissListener(dialog->close());
     }
     ImageView action(int icon,String label,Runnable click){ImageView i=a.action(icon,label,click);i.setColorFilter(WHITE);return i;}
-    Item item(){return items.get(index);}
+    private Item current;
+    private int currentIndex=-1;
+    Item item(){
+        if(index!=currentIndex){current=items.get(index);currentIndex=index;}
+        return current;
+    }
     boolean ok(int id){return !closed&&epoch==id&&a.preview==this&&a.link==link&&!link.closed&&(!doc||link.info.optBoolean("docs"));}
     void toggleChrome(){showChrome(!chrome);}
     void showChrome(boolean value){
@@ -128,6 +125,7 @@ final class Preview extends Dialog {
         count.setText((at+1)+" / "+n+(pdf?" 页":""));
     }
     void move(int delta){
+        if(closed||a.preview!=this||link.closed)return;
         if(item().kind==PDF){
             if(page+delta<0||page+delta>=pages||temp==null)return;
             page+=delta;showChrome(chrome);renderPdf(temp);return;
@@ -136,6 +134,10 @@ final class Preview extends Dialog {
         index+=delta;load();
     }
     void message(String text){
+        if(closed)return;
+        // A failed swipe or decode may follow a fullscreen image. Restore
+        // navigation so the user can still save, skip or close the file.
+        showChrome(true);
         stage.removeAllViews();
         TextView msg=a.pad(a.text(text,15,0xffd8e6e5,false),26,20);msg.setGravity(Gravity.CENTER);
         stage.addView(msg,new FrameLayout.LayoutParams(MATCH,WRAP,Gravity.CENTER));
@@ -149,7 +151,9 @@ final class Preview extends Dialog {
         if(closed)return;closed=true;clear();if(a.preview==this)a.preview=null;
     }
     void clear(){
-        epoch++;Call c=loading;loading=null;if(c!=null)c.cancel();
+        Call c;
+        synchronized(this){epoch++;c=loading;loading=null;}
+        if(c!=null)c.cancel();
         if(worker!=null){worker.cancel(true);worker=null;}
         if(player!=null){player.release();player=null;}
         stage.removeAllViews();
@@ -157,6 +161,7 @@ final class Preview extends Dialog {
         File f=temp;temp=null;if(f!=null)f.delete();
     }
     void load(){
+        if(closed||a.preview!=this||link.closed)return;
         clear();page=0;pages=1;
         Item entry=item();title.setText(entry.name);title.setTooltipText(entry.name);showChrome(chrome);
         if(entry.kind==VIDEO||entry.kind==AUDIO){
@@ -164,7 +169,7 @@ final class Preview extends Dialog {
         }
         int mb=entry.kind==TEXT?8:entry.kind==OFFICE?48:96;
         if(entry.size>mb*1048576L){
-            message("文件超过 "+mb+" MB 的预览上限，可点右上角保存原件。");return;
+            message("文件超过 "+mb+" MiB 的预览上限，可点右上角保存原件。");return;
         }
         spinner();final int id=epoch;
         worker=a.io.submit(()->{
@@ -193,9 +198,10 @@ final class Preview extends Dialog {
         boolean success=false;
         try{
             Call c=link.newCall(link.request(entry.route).build());
-            if(!ok(id))throw new InterruptedIOException();
-            loading=c;
-            if(!ok(id)){c.cancel();throw new InterruptedIOException();}
+            synchronized(this){
+                if(!ok(id)){c.cancel();throw new InterruptedIOException();}
+                loading=c;
+            }
             try(Response r=c.execute()){
                 Lan.check(r);Lan.require(r.body()!=null,"没有收到文件");
                 long size=r.body().contentLength();
@@ -212,7 +218,10 @@ final class Preview extends Dialog {
                 }
                 success=true;return f;
             }
-        }finally{if(!success)f.delete();}
+        }finally{
+            synchronized(this){if(id==epoch)loading=null;}
+            if(!success)f.delete();
+        }
     }
     static Drawable picture(File file)throws Exception{
         long pixels=Math.min(13000000L,Runtime.getRuntime().maxMemory()/22);
@@ -300,7 +309,9 @@ final class Preview extends Dialog {
                     try{
                         Map<String,String> headers=new HashMap<>();
                         headers.put("X-LanPad-Name",Uri.encode(entry.name));headers.put("Cache-Control","no-store");
-                        headers.put("Content-Length",Long.toString(file.length()));
+                        // WebView derives Content-Length for a FileInputStream. Sending
+                        // our own as well yields e.g. "265, 265" on WebView 124.
+                        headers.put("X-LanPad-Size",Long.toString(file.length()));
                         return new WebResourceResponse("application/octet-stream",null,200,"OK",headers,new FileInputStream(file));
                     }catch(IOException e){return blocked();}
                 }
@@ -331,7 +342,8 @@ final class Preview extends Dialog {
                 a.post(()->{
                     if(!ok(id))return;
                     stage.removeAllViews();
-                    stage.addView(content.makeView(),new FrameLayout.LayoutParams(MATCH,MATCH));
+                    try{stage.addView(content.makeView(),new FrameLayout.LayoutParams(MATCH,MATCH));}
+                    catch(RuntimeException|OutOfMemoryError fail){message("简版预览无法显示此文件，可保存原件后查看。");}
                 });
             }catch(Exception|OutOfMemoryError e){
                 a.post(()->{if(ok(id))message(e instanceof Lan.Notice?e.getMessage():"此文件无法用简版预览打开，请更新系统 WebView 或保存原件后查看。");});

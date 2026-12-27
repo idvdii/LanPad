@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>第一次连接设备 · 同桌 LanPad</title>
+<style>
+:root{--text:#152f2b;--sub:#516861;--accent:#076451;--line:#d8e4df;--shade:#eff7f3;--white:#fff;--quiet:#667771;--round:18px}
+*{box-sizing:border-box}
+body{margin:0;color:var(--text);background:#f9fbf9;font:16px/1.65 "Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif}
+h1,h2,p,figure,ol{margin:0}
+button,summary{cursor:pointer;touch-action:manipulation}
+button{font:inherit;border:0;padding:0;background:none;color:inherit}
+button:disabled{cursor:default;color:#86978e}
+button:focus-visible,summary:focus-visible{outline:3px solid #0284c7;outline-offset:3px}
+svg{width:20px;height:20px;flex:none;display:block}
+main,.top,footer{width:min(1112px,92%);margin:0 auto}
+header{border-bottom:1px solid var(--line);background:#fff}
+.top,.brand,.label,.actions,.network,.mode,.arrows,.fig-meta,.zoom,#back,#next,.placement,footer{display:flex;align-items:center}
+.top,.actions,.fig-meta,footer{justify-content:space-between}
+.top{height:68px}
+.brand{gap:9px;font-size:21px;line-height:1.2;font-weight:700}
+.brand svg{width:34px;height:34px;stroke:none}
+.brand small{font-size:15px;letter-spacing:.01em;color:var(--accent)}
+.edition{font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
+h1{font-size:clamp(28px,3vw,38px);letter-spacing:-.028em;line-height:1.3}
+.intro{padding:32px 0 23px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.network{gap:8px;color:var(--sub);font-size:15px;line-height:1.65}
+.network svg{color:var(--accent)}
+.switch{display:flex;gap:4px;padding:5px;border-radius:14px;background:#e9efeb;max-width:750px;margin-bottom:20px}
+.mode{justify-content:center;gap:8px;padding:10px 12px;font-weight:600;flex:1 1 auto;border-radius:10px;line-height:24px;color:#405d55}
+.mode:hover,.zoom:hover,.step:hover{background:#f2f8f4;color:var(--accent)}
+.mode[aria-pressed=true],#next{background:var(--accent);color:#fff}
+.mode[aria-pressed=true]{box-shadow:0 2px 4px #16373517}
+#next:hover{background:#004d3f}
+.guide{display:grid;grid-template-columns:minmax(0,43%) minmax(0,57%);background:white;border:1px solid #d8e4df;border-radius:var(--round);box-shadow:0 10px 28px #15443708;overflow:hidden}
+.copy{padding:28px 32px 24px;display:flex;flex-direction:column}
+.label{justify-content:space-between;font-size:13px;color:var(--sub);font-weight:600}
+.label span:first-child{color:var(--accent)}
+#steps{display:flex;flex-wrap:nowrap;align-items:stretch;gap:6px;margin:12px 0 22px;padding:0;list-style:none}
+#steps li{flex:1;min-width:0}
+#steps li.break{margin-left:13px;position:relative}
+#steps li.break:before{content:"";position:absolute;top:4px;bottom:4px;left:-10px;border-left:1px solid #c0cfc7}
+.step[data-extra]:not([aria-current]):not([data-past]){border-style:dashed;color:#556b62;background:#f6f9f7}
+#steps .step:focus-visible{outline-offset:1px}
+.step{width:100%;height:100%;padding:8px 0;border-radius:9px;border:1px solid var(--line);color:var(--sub);font-size:14px;font-weight:600;line-height:24px}
+.step[aria-current]{color:#fff;background:var(--accent);border-color:var(--accent)}
+.step[data-past]{background:#e2f2e9;color:var(--accent);border-color:#dceee3}
+.placement{gap:7px;color:var(--accent);font-weight:600;font-size:15px}
+.placement svg{width:18px;height:18px}
+h2{font-size:24px;line-height:1.4;letter-spacing:-.01em}
+#title{margin:7px 0 12px;font-size:clamp(22px,2.15vw,28px)}
+#body{color:#2b4540;line-height:1.85}
+.tip{display:flex;align-items:flex-start;gap:9px;background:#eef8f2;color:#28594d;border-radius:12px;font-size:14px;padding:13px 14px;line-height:1.75;margin:20px 0}
+.tip svg{margin-top:3px;width:17px;height:17px}
+.tip[data-caution]{background:#fff5e2;color:#805212}
+.actions{margin-top:auto;border-top:1px solid #e2eae7;padding-top:18px;gap:10px}
+#next,#back{padding:10px 15px;gap:9px;border-radius:11px;line-height:24px;font-weight:600}
+#back{padding-left:4px}
+#back:not(:disabled):hover{color:var(--accent)}
+#next{padding-inline:23px}
+figure{min-width:0;padding:18px 20px 16px;background-color:#edf5f0;background-image:radial-gradient(#c8ded480 1px,transparent 1px);background-size:15px 15px;display:flex;flex-direction:column;border-left:1px solid var(--line)}
+.fig-meta{font-size:13px;color:#3f6055}
+.zoom{font-size:13px;gap:6px;line-height:24px;padding:6px 12px;border-radius:20px;border:1px solid #d1e1da;background:#ffffffde;color:#1a5647}
+.zoom svg{width:16px;height:16px}
+.picture{display:flex;width:100%;flex:1;align-items:center;justify-content:center;padding:10px 0 14px;cursor:zoom-in}
+#shot{display:block;max-width:100%;max-height:422px;width:auto;height:auto;object-fit:contain;border-radius:12px;box-shadow:0 7px 22px #123c311a;outline:1px solid #15493213}
+#shot[data-kind=start]{width:100%;height:auto;max-height:none}
+#shot.portrait{border-radius:15px}
+figcaption{text-align:center;color:#37594e;font-size:13px;line-height:1.6}
+.help{margin:34px 0 38px}
+.help h2{font-size:22px;margin-bottom:13px}
+details{border-top:1px solid var(--line);background:transparent}
+summary{display:flex;align-items:center;justify-content:space-between;gap:16px;list-style:none;line-height:1.55;font-weight:600;padding:17px 2px}
+summary::-webkit-details-marker{display:none}
+summary:hover{color:var(--accent)}
+summary svg{color:#487566}
+details[open] svg{transform:rotate(45deg)}
+details p{max-width:870px;padding:0 2px 19px;color:var(--sub)}
+footer{border-top:1px solid var(--line);font-size:13px;gap:16px;color:var(--sub);padding:18px 0 26px}
+footer button{text-decoration:underline;text-underline-offset:4px;color:var(--accent);white-space:nowrap;min-height:40px}
+dialog{width:var(--width,auto);padding:0;background:#f8fcfa;border:0;border-radius:16px;max-height:94dvh;max-width:min(96vw,1200px);color:var(--text)}
+dialog::backdrop{background:#081d19bf}
+dialog .fullHead{display:flex;gap:10px;padding:10px 12px 10px 18px;align-items:center;justify-content:space-between;font-size:14px;border-bottom:1px solid var(--line)}
+dialog button{flex:none;background:var(--accent);color:#fff;border-radius:10px;font-weight:600;min-height:42px;padding:7px 17px}
+
+#desc{flex:1;line-height:1.55}
+#size{border:1px solid var(--line);background:white;color:var(--accent)}
+#pan{width:100%;overflow:auto;overscroll-behavior:contain;max-height:calc(91dvh - 110px)}
+#pan:focus-visible{outline:3px solid #0284c7;outline-offset:-3px}
+#enlarged{height:auto;width:auto;max-height:calc(90dvh - 111px);max-width:100%;display:block;margin:auto;object-fit:contain}
+#pan.closeup #enlarged{max-height:none;max-width:none;width:var(--width);cursor:zoom-out}
+@media(max-width:650px){
+ dialog .fullHead{display:grid;grid-template-columns:1fr auto;padding:9px 12px;gap:8px}
+ #desc{grid-column:1/-1;font-size:13px}dialog button{font-size:14px;padding:7px 12px}#size{justify-self:start}
+ #pan{max-height:calc(91dvh - 135px)}#enlarged{max-height:calc(90dvh - 136px)}
+}
+
+#paper{display:none}
+@media(min-width:851px){.guide{min-height:522px}}
+@media(max-width:985px){.copy{padding:23px}figure{padding-inline:14px} .network{font-size:14px}}
+@media(max-width:850px){
+ main,.top,footer{width:min(670px,93%)}.top{height:58px}.intro{padding:24px 0 17px;gap:9px;flex-direction:column;align-items:flex-start}
+ .guide{display:flex;flex-direction:column}.switch{max-width:none;margin-bottom:15px}
+ .copy{padding:21px 23px}figure{border:0;border-top:1px solid var(--line);padding:14px 17px}
+ #steps{margin:10px 0 18px}.tip{margin:16px 0}.actions{padding-top:12px}.help{margin:26px 0}
+ #shot{max-height:520px}#shot.portrait{max-height:500px}
+}
+@media(max-width:660px){.switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.mode:last-child{grid-column:1/-1}}
+@media(max-width:530px){
+ .top{height:55px}.brand{font-size:18px;gap:7px}.brand svg{width:30px;height:30px}.brand small{font-size:13px}.edition{font-size:12px}
+ .mode{font-size:14px;gap:4px;padding:10px 3px}.mode svg{width:16px;height:16px}
+ .switch{gap:2px;padding:4px}.network{align-items:flex-start;gap:7px;line-height:1.6;text-wrap:balance}.network svg{width:17px;height:17px;margin-top:3px}
+ .copy{padding:17px 16px 14px}#title{font-size:22px;margin:5px 0 8px} #body{font-size:15px;line-height:1.75}.tip{padding:10px 12px;margin:13px 0;gap:6px}
+ #next,#back{padding-block:10px;font-size:15px;gap:7px}#next{padding-inline:17px}
+ figure{padding:12px}#shot{border-radius:8px}figcaption{font-size:12px}.help h2{font-size:20px}summary,details p{font-size:15px}
+ footer{align-items:flex-start;flex-direction:column;gap:4px} .intro{padding-top:19px}.help{margin-bottom:20px}
+}
+@media(max-width:445px){.mode svg{width:15px;height:15px}}
+@media(max-width:359px){.mode{font-size:13px}.label{font-size:12px}.copy{padding-inline:14px}.edition{font-size:11px}.brand small{display:none}}
+@media print{
+ header,.top,.intro,main,footer{background:white;width:100%}body{color:#000;background:white;font-size:11pt}
+ .top{height:50px}.intro{padding:16px 0}h1{font-size:21pt}.switch,.guide,.help,footer button,dialog,dialog[open]{display:none}
+ #paper{display:block}#paper article{break-inside:avoid}#paper li{margin:6px 0}#paper h2{font-size:16pt;margin:18px 0 8px}
+}
+</style>
+</head>
+<body>
+<header><div class="top"><div class="brand">@icon(logo) 同桌 <small>LanPad</small></div><span class="edition">离线指南　@version</span></div></header>
+<main>
+<div class="intro"><h1>第一次连接设备</h1><p class="network">@icon(wifi)先连同一个 Wi-Fi，电脑也可用网线。手机免扫码需要 Android 12 或更新系统。</p></div>
+<nav class="switch" aria-label="想做什么">@switch</nav>
+<section class="guide" aria-label="逐步操作">
+<div class="copy">
+ <div class="label"><span id="goal"></span><span id="count"></span></div>
+ <ol id="steps" aria-label="选择步骤"></ol>
+ <div id="active" aria-live="polite" aria-atomic="true"><div class="placement"><span id="device"></span><span id="where"></span></div>
+ <h2 id="title"></h2><p id="body"></p>
+ <div class="tip">@icon(info)<span id="tip"></span></div></div>
+ <div class="actions"><button id="back" type="button">@icon(left) 上一步</button><button id="next" type="button"><span></span>@icon(right)</button></div>
+</div>
+<figure>
+ <div class="fig-meta"><span id="indicator">界面示例</span><button class="zoom" type="button">@icon(zoom)放大查看</button></div>
+ <button class="picture" type="button" aria-label="放大界面示例"><img id="shot" alt=""></button>
+ <figcaption></figcaption>
+</figure>
+</section>
+<noscript>浏览器禁用了脚本，以下列出五种操作步骤。</noscript>
+<noscript><style>#paper{display:block}.guide,.switch,footer button{display:none}</style></noscript>
+<section id="paper">@print</section>
+<section class="help"><h2>连接时遇到问题</h2>@faq</section>
+</main>
+<footer><span>地址、名称和核对数字均为示例。请勿公开自己的二维码和直连码。</span><button type="button" id="print">打印全部步骤</button></footer>
+<dialog aria-labelledby="desc"><div class="fullHead"><span id="desc"></span><button type="button" id="size">看全图</button><button id="close" type="button" autofocus>关闭</button></div><div id="pan" tabindex="0" aria-label="放大后可滑动查看图片"><img id="enlarged" alt=""></div></dialog>
+<template id="mobile">@icon(mobile)</template><template id="computer">@icon(pc)</template>
+<script>
+'use strict'
+const flows=@flows,source=@source,images=@images
+const $=s=>document.querySelector(s),modes=[...document.querySelectorAll('.mode')],dialog=$('dialog')
+let flow=0,step=0
+function setStep(n,move=false){
+ const all=flows[flow].steps
+ if(n<0||n>=all.length)return
+ step=n
+ const [id,where,title,body,tip]=all[step], [file,alt]=source[id]
+ const split=flows[flow].required
+ $('#count').textContent=step<split?'连接 '+(step+1)+' / '+split:('可选'+flows[flow].extra+' ')+(step+1-split)+' / '+(all.length-split)
+ $('#title').textContent=title
+ $('#body').textContent=body
+ $('#tip').textContent=tip
+ $('.tip').toggleAttribute('data-caution',id==='rights'||id==='scan'||id==='consent'||id==='review'||id==='mobileReview')
+ $('#where').textContent=where
+ $('#device').replaceChildren($(/手机/.test(where)?'#mobile':'#computer').content.cloneNode(true))
+ $('.picture').setAttribute('aria-label','放大图片，'+alt)
+ const shot=$('#shot'),isPhone=id.startsWith("mobile")||["scanner","phone","files","sent","review","empty","folder","receive"].includes(id)
+ shot.src=images[file];shot.alt=alt;shot.dataset.kind=id;shot.classList.toggle('portrait',isPhone)
+ $('figcaption').textContent=alt
+ $('#indicator').textContent=(isPhone?'手机界面':'电脑界面')+' · 示例'
+ $('#back').disabled=step===0
+ $('#next span').textContent=step+1===all.length?'从头查看':step+1===split?('查看'+flows[flow].extra+'方法'):'下一步'
+ $('#next svg').style.transform=(step+1===all.length?'rotate(180deg)':'')
+ const btns=document.querySelectorAll('.step')
+ btns.forEach((btn,i)=>{if(i===step)btn.setAttribute('aria-current','step');else btn.removeAttribute('aria-current');btn.toggleAttribute('data-past',i<step)})
+ if(move)btns[n].focus({preventScroll:true})
+ if($('.guide').getBoundingClientRect().top< -3)$('.guide').scrollIntoView({block:'start'})
+}
+function setFlow(i){
+ flow=i
+ modes.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
+ $('#goal').textContent=flows[i].title
+ const steps=flows[i].steps.map(([,where,title],j)=>{
+  const li=document.createElement('li'),btn=document.createElement('button')
+  btn.className='step';btn.type='button';btn.textContent=String(j+1)
+  const split=flows[i].required
+  if(j===split)li.className='break'
+  btn.toggleAttribute('data-extra',j>=split)
+  btn.title=(j<split?'连接 · ':'可选 · ')+where+' · '+title;btn.setAttribute('aria-label','第 '+(j+1)+' 步，'+btn.title)
+  btn.onclick=()=>setStep(j);li.append(btn);return li
+ })
+ $('#steps').replaceChildren(...steps)
+ setStep(0)
+}
+modes.forEach((b,i)=>{b.onclick=()=>setFlow(i)})
+$('#back').onclick=()=>setStep(step-1)
+$('#next').onclick=()=>setStep((step+1)%flows[flow].steps.length)
+document.addEventListener('keydown',e=>{
+ if(dialog.open||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight'].includes(e.key))return
+ if(e.target.closest('summary,footer'))return
+ const by=e.key==='ArrowRight'?1:-1
+ e.preventDefault()
+ if(e.target.closest('.switch')){const i=(modes.indexOf(e.target)+by+modes.length)%modes.length;setFlow(i);modes[i].focus();return}
+ setStep(step+by,true)
+})
+const centers={landing:[.707,.51],wait:[.77,.52],consent:[.56,.60],connected:[.6,.63],start:[.71,.41],scan:[.25,.24],scanner:[.5,.62],phone:[.73,.47],mobileHome:[.73,.47],mobileReview:[.57,.76],mobileWait:[.5,.73],sent:[.5,.7],review:[.5,.76],empty:[.5,.72],folder:[.5,.86],receive:[.72,.34],hostHome:[.78,.5],hostWait:[.56,.5],hostConnected:[.57,.65],hostShare:[.31,.45],hostApprove:[.5,.62],approve:[.66,.71],rights:[.72,.58],files:[.47,.8]}
+function setScale(detailed){
+ const pan=$('#pan'),large=$('#enlarged'),[x,y]=centers[$('#shot').dataset.kind]||[.5,.5]
+ pan.classList.toggle('closeup',detailed)
+ $('#size').textContent=detailed?'看全图':'放大细节'
+ $('#size').setAttribute('aria-label',detailed?'缩小至全图':'放大操作区域，可滑动查看')
+ pan.scrollLeft=large.clientWidth*x-pan.clientWidth/2
+ pan.scrollTop=large.clientHeight*y-pan.clientHeight/2
+}
+async function zoom(){
+ const shot=$('#shot'),larger=$('#enlarged')
+ larger.src=shot.src;larger.alt=shot.alt
+ $('#desc').textContent=shot.alt
+ await larger.decode()
+ if(dialog.open)return
+ const target=['landing','connected','start','hostHome','hostConnected','hostWait','hostShare'].includes(shot.dataset.kind)&&innerWidth<460?Math.round(innerWidth*2.52):shot.naturalWidth<=670?Math.round(shot.naturalWidth*1.3):shot.naturalWidth
+ dialog.style.setProperty('--width',target+'px')
+ dialog.showModal()
+ setScale(true)
+}
+$('#size').onclick=()=>setScale(!$('#pan').classList.contains('closeup'))
+$('#enlarged').onclick=()=>$('#size').click()
+$('.picture').onclick=zoom;$('.zoom').onclick=zoom
+$('#close').onclick=()=>dialog.close()
+dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
+$('#print').onclick=()=>window.print()
+setFlow(0)
+</script>
+</body>
+</html>

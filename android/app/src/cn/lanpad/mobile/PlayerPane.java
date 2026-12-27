@@ -25,7 +25,7 @@ final class PlayerPane extends FrameLayout implements TextureView.SurfaceTexture
     Surface surface;
     AudioFocusRequest focus;
     volatile boolean released;
-    boolean prepared,scrubbing;
+    boolean prepared,scrubbing,completed;
     int duration=0,currentSpeed=0;
     final Runnable tick=new Runnable(){public void run(){
         if(released||!prepared)return;
@@ -46,15 +46,15 @@ final class PlayerPane extends FrameLayout implements TextureView.SurfaceTexture
         }
         loading=new ProgressBar(a);addView(loading,new LayoutParams(a.dp(36),a.dp(36),Gravity.CENTER));
         controls=a.pad(a.col(),12,2,12,9);controls.setBackgroundColor(0xbc0a1013);
-        bar=new SeekBar(a);bar.setMax(10000);bar.setContentDescription("播放进度");
+        bar=new SeekBar(a);bar.setEnabled(false);bar.setMax(10000);bar.setContentDescription("播放进度");
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(LIME));bar.setThumbTintList(android.content.res.ColorStateList.valueOf(LIME));
-        a.add(controls,bar,MATCH,40);
+        a.add(controls,bar,MATCH,48);
         LinearLayout row=a.row();
         play=button("播放",()->{if(prepared){if(playing())pause();else start();}});
-        a.add(row,play,58,46);
+        play.setEnabled(false);a.add(row,play,58,48);
         time=a.text("正在缓冲",13,0xffe0e7e8,false);time.setGravity(Gravity.CENTER);
         a.fill(row,time);
-        speed=button("1×",this::speed);a.add(row,speed,56,46);
+        speed=button("1×",this::speed);speed.setEnabled(false);a.add(row,speed,56,48);
         a.item(controls,row,0);
         addView(controls,new LayoutParams(MATCH,WRAP,Gravity.BOTTOM));
         controls.setOnClickListener(v->{});
@@ -68,7 +68,13 @@ final class PlayerPane extends FrameLayout implements TextureView.SurfaceTexture
         });
         if(audio)post(this::open);
     }
-    void seek(long at){try{player.seekTo(at,MediaPlayer.SEEK_CLOSEST);}catch(Exception ignored){}}
+    void seek(long at){
+        if(!prepared||released)return;
+        try{
+            player.seekTo(at,MediaPlayer.SEEK_CLOSEST);
+            if(completed&&at<duration){completed=false;play.setText("播放");}
+        }catch(IllegalStateException e){failed();}
+    }
     TextView button(String name,Runnable run){
         TextView text=a.text(name,15,WHITE,true);text.setGravity(Gravity.CENTER);return a.tap(text,run);
     }
@@ -84,7 +90,9 @@ final class PlayerPane extends FrameLayout implements TextureView.SurfaceTexture
             p.setOnErrorListener((mp,what,extra)->{post(this::failed);return true;});
             p.setOnPreparedListener(mp->{
                 if(released||player!=mp)return;
-                prepared=true;duration=Math.max(0,mp.getDuration());bar.setEnabled(duration>0);position(0);fit();loading.setVisibility(GONE);start();
+                prepared=true;duration=Math.max(0,mp.getDuration());bar.setEnabled(duration>0);
+                play.setEnabled(true);speed.setEnabled(true);
+                position(0);fit();loading.setVisibility(GONE);start();
             });
             p.setOnVideoSizeChangedListener((mp,w,h)->fit());
             p.setOnInfoListener((mp,what,extra)->{
@@ -94,7 +102,8 @@ final class PlayerPane extends FrameLayout implements TextureView.SurfaceTexture
             });
             p.setOnSeekCompleteListener(mp->{if(!released&&prepared)position(mp.getCurrentPosition());});
             p.setOnCompletionListener(mp->{
-                if(released)return;play.setText("重播");position(duration);setKeepScreenOn(false);dropFocus();
+                if(released||player!=mp)return;
+                completed=true;removeCallbacks(tick);play.setText("重播");position(duration);setKeepScreenOn(false);dropFocus();
                 controls.setVisibility(VISIBLE);preview.showChrome(true);
             });
             a.io.execute(()->{
@@ -119,7 +128,7 @@ final class PlayerPane extends FrameLayout implements TextureView.SurfaceTexture
     void fit(){
         if(audio||released||player==null)return;
         int width=canvas.getWidth(),height=canvas.getHeight(),w=player.getVideoWidth(),h=player.getVideoHeight();
-        if(width*h==0||height*w==0)return;
+        if(width<=0||height<=0||w<=0||h<=0)return;
         float scale=Math.min(width/(float)w,height/(float)h);
         Matrix m=new Matrix();m.setScale(w*scale/width,h*scale/height,width/2f,height/2f);canvas.setTransform(m);
     }
@@ -130,14 +139,16 @@ final class PlayerPane extends FrameLayout implements TextureView.SurfaceTexture
             if(a.getSystemService(AudioManager.class).requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){
                 a.note("当前音频被占用，请稍后点播放");return;
             }
-            if("重播".contentEquals(play.getText()))seek(0);
+            if(completed)seek(0);
+            if(released)return;
+            completed=false;
             player.start();play.setText("暂停");setKeepScreenOn(true);removeCallbacks(tick);post(tick);
         }catch(Exception err){failed();}
     }
     void dropFocus(){if(focus!=null)try{a.getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);}catch(Exception ignored){}}
     void pause(){
         try{if(playing())player.pause();}catch(Exception ignored){}
-        if(!"重播".contentEquals(play.getText()))play.setText("播放");
+        if(!completed)play.setText("播放");
         setKeepScreenOn(false);removeCallbacks(tick);dropFocus();
     }
     void speed(){

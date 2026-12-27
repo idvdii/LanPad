@@ -14,7 +14,11 @@ export function category(name){
  return ''
 }
 export const types={text:'纯文本',markdown:'Markdown',word:'文档',slides:'演示文稿',sheet:'电子表格',pdf:'PDF',img:'图片',video:'视频',audio:'音频'}
-export const limit=name=>/^(text|markdown)$/.test(category(name))||/\.(csv|tsv)$/i.test(name)?8*1048576:48*1048576
+export function limit(name){
+ const type=category(name)
+ if(type==='text'||type==='markdown'||/\.(csv|tsv)$/i.test(name))return 8*1048576
+ return type==='pdf'?96*1048576:48*1048576
+}
 export function decode(bytes,enc){
  if(!enc||enc==='auto'){
   if(bytes[0]===255&&bytes[1]===254)enc='utf-16le'

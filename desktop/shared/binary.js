@@ -78,18 +78,19 @@ function xls(get){
  const b=get('Workbook')||get('Book')
  if(!b)throw Error('无法读取旧版工作簿')
  const sheets=[],names=[],strings=[]
- let sheet=null,count=0
+ let sheet=null,count=0,truncated=false
  const number=(b,i)=>new DataView(b.buffer,b.byteOffset+i,8).getFloat64(0,true)
  const str=(pos,n,wide)=>decode(b.subarray(pos,pos+n*(wide?2:1)),wide?'utf-16le':'windows-1252')
  function put(row,col,value){
-  if(!sheet||row>4999||col>127||count++>60000)return
+  if(!sheet)return
+  if(row>4999||col>127||count++>=60000){truncated=true;return}
   if(!sheet.rows[row])sheet.rows[row]=[]
   sheet.rows[row][col]=value
  }
  let records=0
  for(let at=0;at+4<=b.length&&records++<250000;){
   const type=u16(b,at),p=at+4,end=p+u16(b,at+2)
-  if(end>b.length)break
+  if(end>b.length){truncated=true;break}
   if(type===0x2f)throw Error('需先在电脑上解锁此工作簿')
   if(type===0x85)names.push(str(p+8,b[p+6],b[p+7]&1))
   if(type===0xfc){
@@ -99,15 +100,21 @@ function xls(get){
     const size=u16(b,pos),f=b[pos+2];pos+=3
     const runs=f&8?u16(b,pos):0;pos+=f&8?2:0
     const ext=f&4?u32(b,pos):0;pos+=f&4?4:0
-    if(pos+size*((f&1)+1)>end)break
+    if(pos+size*((f&1)+1)>end){truncated=true;break}
     strings.push(str(pos,size,f&1));pos+=size*((f&1)+1)+runs*4+ext
    }
+   if(strings.length<n)truncated=true
   }
-  if([0x809,0x409,0x209].includes(type)&&u16(b,p+2)===0x10&&sheets.length<64){
+  if([0x809,0x409,0x209].includes(type)&&u16(b,p+2)===0x10){
+   if(sheets.length>=64){truncated=true;break}
    sheet={name:names[sheets.length]||'Sheet '+(sheets.length+1),rows:[]};sheets.push(sheet)
   }else if(sheet){
    const r=u16(b,p),c=u16(b,p+2)
-   if(type===0xfd)put(r,c,strings[u32(b,p+6)]||'')
+   if(type===0xfd){
+    const value=strings[u32(b,p+6)]
+    if(value==null)truncated=true
+    put(r,c,value??'（未读取）')
+   }
    if((type===0x203||type===6)&&p+14<=end){const v=number(b,p+6);if(Number.isFinite(v))put(r,c,v)}
    if(type===0x204)put(r,c,str(p+9,u16(b,p+6),b[p+8]&1))
    if(type===0x205)put(r,c,b[p+6]?'TRUE':'FALSE')
@@ -122,7 +129,7 @@ function xls(get){
   at=end
  }
  if(!sheets.length)throw Error('工作簿没有可读取的表格')
- return {sheets}
+ return {sheets,truncated:truncated||records>250000}
 }
 export function binary(bytes,kind){
  if(bytes[0]!==208||bytes[1]!==207)throw Error('文件格式与扩展名不符或内容已损坏，请检查原文件。')

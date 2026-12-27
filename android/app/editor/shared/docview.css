@@ -5,10 +5,15 @@
 .pv-root .pv-tools button,.pv-root .pv-tools select{display:inline-flex;align-items:center;justify-content:center;font:inherit;width:auto;max-width:60%;background:white;color:#125f55;padding:4px 12px;cursor:pointer;border:1px solid #d1e2df;min-height:34px;border-radius:8px}
 .pv-root .pv-tools button:hover{background:#e2f2ef}
 .pv-root .pv-tools button:disabled{opacity:.44;cursor:default}
+.pv-root .pv-pager[hidden]{display:none!important}
+.pv-root .pv-pager{background:#f8fbfc}
+.pv-root .pv-pager select{flex:0 1 auto;min-width:0;text-align:center;font-variant-numeric:tabular-nums}
+.pv-root .pv-tools button:focus-visible,.pv-root .pv-tools select:focus-visible{outline:2px solid #167561;outline-offset:-2px}
 .pv-muted{color:#526779;font:14px/1.5 system-ui,sans-serif}
 .pv-number{min-width:65px;text-align:center;font-variant-numeric:tabular-nums}
 .pv-viewport{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;user-select:text;overflow-wrap:anywhere}
 .pv-message{font-size:15px;color:#54667c;padding:24px;text-align:center}
+.pv-limit{position:sticky;left:0;max-width:96vw;width:max-content;padding:7px 12px;background:#fff4da;color:#7d4a15;font-size:13px}
 .pv-viewport .pv-paper,.pv-viewport .pv-plain{line-height:1.75;width:calc(100% - 32px);max-width:900px;min-height:calc(100% - 34px);margin:16px auto;background:white;border-radius:5px;padding:44px 58px;box-shadow:0 2px 8px rgba(28,39,60,.06);color:#243346}
 .pv-paper>:first-child{margin-top:0}
 .pv-viewport .pv-plain,.pv-raw,.pv-paper p{white-space:pre-wrap;word-break:break-word}
@@ -45,4 +50,6 @@
  .pv-viewport .pv-paper,.pv-viewport .pv-plain{margin:0;width:100%;padding:19px 16px 68px;min-height:100%;border-radius:0}
  .pv-paper .pv-picture{max-width:100%!important}.pv-root .pv-tools{gap:4px;padding:6px 3px;justify-content:flex-start}.pv-root .pv-tools button,.pv-root .pv-tools select{min-height:41px;padding:4px 10px}
  .pv-viewport .pv-plain{font-size:14px}.pv-paper h1{font-size:1.6em}
+ .pv-root .pv-pager{justify-content:center}
+ .pv-root .pv-pager select{padding:4px;max-width:52%}
 }

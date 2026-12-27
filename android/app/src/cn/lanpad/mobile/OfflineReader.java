@@ -143,8 +143,14 @@ final class OfflineReader {
         add(label,s);
     }
     void add(String title,CharSequence text)throws Exception{
-        Lan.require(pages.size()<180,"页数过多，请保存原件后查看");
-        names.add(title);pages.add(text.length()==0?"（本页没有可显示的内容）":text);
+        if(text.length()==0)text="（本页没有可显示的内容）";
+        for(int start=0;start<text.length();){
+            Lan.require(pages.size()<180,"页数过多，请保存原件后查看");
+            int end=TextPages.end(text,start);
+            names.add(title);
+            pages.add(start==0&&end==text.length()?text:text.subSequence(start,end));
+            start=end;
+        }
     }
     void slides()throws Exception{
         String book="ppt/presentation.xml";Map<String,String> links=links(book);
@@ -205,7 +211,7 @@ final class OfflineReader {
         if(name.matches("(?i).*\\.(md|markdown|mdown)")&&str.length()<150000){
             SpannableStringBuilder s=new SpannableStringBuilder();
             int count=0;
-            for(String line:str.replace("\r","").split("\n",-1)){
+            for(String line:str.replace("\r\n","\n").replace('\r','\n').split("\n",-1)){
                 if(++count>5000){add("Markdown 原文",str);return;}
                 int n=0;while(n<line.length()&&line.charAt(n)=='#'&&n<6)n++;
                 boolean heading=n>0&&n<line.length()&&line.charAt(n)==' ';
@@ -238,9 +244,9 @@ final class OfflineReader {
         TextView prev=a.pad(a.text("上一页",14,TEAL,true),10,10),next=a.pad(a.text("下一页",14,TEAL,true),10,10);
         TextView heading=a.one(a.text("",14,TEAL,true));heading.setGravity(Gravity.CENTER);
         boolean multiple=pages.size()>1;
-        if(multiple)a.add(bar,prev,WRAP,46);
+        if(multiple)a.add(bar,prev,WRAP,48);
         a.fill(bar,heading);
-        if(multiple)a.add(bar,next,WRAP,46);
+        if(multiple)a.add(bar,next,WRAP,48);
         if(!multiple)bar.setMinimumHeight(a.dp(44));
         a.line(body,0);ScrollView scroll=a.fill(body,new ScrollView(a));
         TextView t=a.pad(a.text("",17,INK,false),18,20);t.setTextIsSelectable(true);t.setLineSpacing(a.dp(7),1.04f);

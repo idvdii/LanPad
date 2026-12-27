@@ -4,10 +4,24 @@ package cn.lanpad.mobile;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import java.lang.ref.WeakReference;
 
 public final class TransferService extends Service {
     static final String ID="file-transfer";
     static final int NOTICE=154;
+    // Accessed only on the main thread. An old activity being torn down must
+    // not stop a newer activity's transfer service.
+    private static WeakReference<Transfers> owner=new WeakReference<>(null);
+    static boolean start(Context ctx,Transfers tasks){
+        try{
+            if(ctx.startForegroundService(new Intent(ctx,TransferService.class))==null)return false;
+            owner=new WeakReference<>(tasks);return true;
+        }catch(RuntimeException unavailable){return false;}
+    }
+    static void stop(Context ctx,Transfers tasks){
+        if(owner.get()!=tasks)return;
+        owner.clear();ctx.stopService(new Intent(ctx,TransferService.class));
+    }
     public IBinder onBind(Intent i){return null;}
     public void onCreate(){
         super.onCreate();
@@ -24,5 +38,9 @@ public final class TransferService extends Service {
           .setProgress(100,progress,wait).build();
     }
     public int onStartCommand(Intent i,int flags,int id){return START_NOT_STICKY;}
-    public void onTimeout(int id,int reason){stopSelf();}
+    @Override public void onTimeout(int id,int reason){
+        Transfers tasks=owner.get();owner.clear();
+        if(tasks!=null)tasks.timedOut();
+        stopSelf();
+    }
 }

@@ -22,6 +22,8 @@ local.properties
 **/__pycache__/
 **/*.log
 /pack55/
+/pack-desktop/
+/desktop/tests/network.ndjson
 /outputs/
 /work/
 /desktop/assets.json

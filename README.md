@@ -1,54 +1,47 @@
-# 同桌 · LanPad
+# 同桌 LanPad · 5.6.0-rc.4
 
-用局域网在电脑和安卓手机之间共享文件、预览内容，一起编辑同一份文档。桌面版内置应用窗口和本机服务，手机通过电脑授权的连接访问指定内容。
+两端打开同桌，在「附近的设备」找到对方，点「连接」。对方核对两边的六位数字并确认。电脑和安卓手机之间、两台电脑之间、两部安卓手机之间都可以这样连接。传文件时再选择文件夹。手机扫码入口保留。
 
-**[下载版本 5.5.0](https://github.com/idvdii/LanPad/releases/tag/v5.5.0)**　[查看操作指南](docs/使用说明.md)　·　[更新记录](CHANGELOG.md)　·　[测试范围](docs/验证记录.md)
+[使用说明](docs/使用说明.md) · [本轮互连报告](docs/附近设备互连.md) · [电脑互连实测](docs/局域网电脑连接.md) · [手机扫码优化](docs/首次连接优化.md) · [首轮质检报告](docs/质检报告.md) · [逐文件修改索引](docs/修改索引.md) · [更新记录](CHANGELOG.md) · [验证记录](docs/验证记录.md)
 
-![桌面端协作表格](docs/images/desktop-table.png)
+![首页自动列出附近的电脑和安卓手机，选择目标后点连接](docs/images/devices-home.png)
 
-## 从 Releases 选择安装包
+## 第一次试用
 
-| 设备 | 文件名 | 使用方法 |
-| --- | --- | --- |
-| Windows x64 | [`LanPad-5.5.0-Windows-x64.zip`](https://github.com/idvdii/LanPad/releases/download/v5.5.0/LanPad-5.5.0-Windows-x64.zip) | 将压缩包完整解压到独立目录，双击其中的 `同桌.exe` |
-| Android 8 及以上 | [`LanPad-5.5.0-Android.apk`](https://github.com/idvdii/LanPad/releases/download/v5.5.0/LanPad-5.5.0-Android.apk) | 通用 APK，之前同签名的测试版可以直接覆盖安装 |
-| Mac，苹果芯片 | [`LanPad-5.5.0-Mac-arm64.zip`](https://github.com/idvdii/LanPad/releases/download/v5.5.0/LanPad-5.5.0-Mac-arm64.zip) | macOS 13 及以上，解压得到 `同桌.app` |
-| Mac，Intel 芯片 | [`LanPad-5.5.0-Mac-x64.zip`](https://github.com/idvdii/LanPad/releases/download/v5.5.0/LanPad-5.5.0-Mac-x64.zip) | macOS 13 及以上，解压得到 `同桌.app` |
+这是在 5.5.0 完整源码上修订的本地候选版，未发布到 GitHub。建议先用只含样例的文件夹。电脑端会继续使用当前用户的 `.lanpad` 目录。已有资料请先退出旧版并按[备份说明](docs/使用说明.md#备份和找回内容)保留副本。
 
-桌面测试包未作 Windows 代码签名或 macOS 开发者签名与公证，系统可能提示或阻止打开。Mac 包已检查结构，尚未在 Mac 上运行。下载时请选对应平台的发布附件。GitHub 自动生成的 Source code 用于开发。
+### 不扫码，直接连接
 
-[下载离线图文指南](https://github.com/idvdii/LanPad/releases/download/v5.5.0/LanPad-5.5.0-Guide-zh-CN.html)　·　[查看 SHA-256 校验值](docs/SHA256SUMS.txt)
+1. **先找到对方。** 两端使用 rc.4，连到允许设备互访的同一局域网。Android 12 及以上打开「同桌试用」的「设备」页。电脑打开同桌首页，已有工作区时点左侧「连接其他设备」。
+2. **一端点「连接」。** 名称相同时对照末尾四位标识。对方收到申请后，核对两端显示的六位数字，一致再同意。无需输入数字、复制直连码或预先选目录。
+3. **有文件的一端再共享。** 手机上点「共享手机文件夹」，在系统选择器选一个文件夹，再在同桌确认。电脑上选中对方，再点「向这台手机共享文件夹」或「向这台电脑共享文件夹」。已添加过目录时，选择要开放的权限并保存。
 
-## 连接和试用
+两部安卓手机可以同时各自开放一个只读目录。点文件可预览，点文件旁的「更多操作 → 下载到手机」保存副本。断开后下次重新选目录。电脑若已选择一个文件夹，收到另一台电脑的申请时也可以核对目录后点「允许只读」。
 
-1. 退出旧版，电脑端选「共享本机文件夹」，再点「连接信息」。
-2. 手机端从「设备」扫码或手动连接。在电脑端批准请求，选择可见目录和读写权限。要一起编辑，还需打开文档和附件权限。
-3. 在手机「文件」页点文件名看预览。在「协作」页打开文档，点底栏的「表格」「图片」或「格式」。电脑端也能用工具栏和 `/` 命令。
-4. 首次试用新格式时，建议让各编辑端都升级到 5.5.0，并先用一份测试文档检查同步。
+<p><img src="docs/images/phone-pair-home.png" width="31%" alt="手机发现另一部手机"> <img src="docs/images/phone-pair-review.png" width="31%" alt="接收方核对数字"> <img src="docs/images/phone-pair-empty.png" width="31%" alt="连接后单独共享手机文件夹"></p>
 
-<p>
-<img src="docs/images/mobile-table.png" width="30%" alt="手机文档表格">
-<img src="docs/images/mobile-word.png" width="30%" alt="Word 预览">
-<img src="docs/images/mobile-video.png" width="30%" alt="视频拖动进度">
-</p>
+### 找不到电脑时，仍可扫码
 
-## 能力与限制
+电脑点「共享本机文件夹」并选好目录，或从「连接信息」打开二维码。手机点「设备 → 扫一扫」，核对设备标识并确认。按电脑的审批提示选择权限。Android 8 至 11 使用扫码、直连码或手动连接电脑。其他问题见[连接排障](docs/使用说明.md#连接方式)。
 
-- 图片支持全屏查看、双击缩放、拖动和切换。安卓还支持双指缩放。视频使用分段读取，实际可播放格式受设备解码能力影响。
-- TXT 可选编码，Markdown 可切换原文。支持 PDF、DOCX、PPTX、XLSX、CSV 等常见格式。旧版 DOC、PPT 以文字预览为主，复杂排版、公式和动画不保证原样显示。
-- 共享文档支持多级标题、目录、待办、列表、引用、代码块、高亮块、图片和协作表格。常用编辑功能以本版本实际提供的工具为准。
-- 插入的文件会成为文档附件副本。文档授权和目录授权分开管理，请只授予可信设备。
-- 不同网段下可由能访问对方的一端主动连接。需要网络本身可达，自动发现受路由器和无线隔离策略影响。
+协作权限独立控制。开启后，来访者能修改实时文本和当前空间内的全部协作文档，并访问附件副本。详见[权限范围](docs/使用说明.md#先决定开放哪些内容)。
 
-## 构建和测试
+## 适用范围
 
-| 目录 | 内容 |
+- 两台设备需能直接互访。使用地址或扫码可以跳过自动发现，无法解决网络隔离。共享期间请保持两端同桌运行。手机间支持查看和下载，上传到可写目录与实时协作需要电脑端。
+- 可以预览常见文本、图片、视频、PDF 和 Office 文件。Office 文件不直接参与实时编辑，复杂格式可能显示不完整。同桌协作文档另行保存。
+- 安卓最低 API 26。试用 APK 的包名为 `cn.lanpad.mobile.preview`，使用测试签名，可与正式应用并存。Windows 包未做代码签名。两个 Mac 架构的试用包仅做结构检查，未实机运行、开发者签名或公证。
+- 本次未沿用旧发布包的下载地址或签名。校验新交付物请使用交付目录内的 `SHA256SUMS.txt`。[5.5.0 校验清单](docs/SHA256SUMS-5.5.0.txt)只供历史比对。
+
+## 源码与开发
+
+交付目录的「首次连接指南.html」可离线放大和打印。使用完整源码时，可按[指南生成方法](desktop/tests/README.md#10-离线首次连接指南)重新生成。
+
+| 入口 | 内容 |
 | --- | --- |
-| [desktop](desktop/BUILD.md) | Windows、macOS 的页面、本机服务和 Electron 窗口 |
-| [android](android/BUILD.md) | 原生安卓应用和离线编辑器，含预构建的本地资源 |
-| [desktop/tests](desktop/tests/README.md) | 界面、跨端表格、窗口和预览回归测试 |
-| [docs](docs/使用说明.md) | 操作说明、测试范围和示例界面 |
+| [桌面构建](desktop/BUILD.md) | Electron 窗口、局域网服务、桌面页面与打包 |
+| [安卓构建](android/BUILD.md) | 原生应用、离线编辑器、独立试用包与签名检查 |
+| [测试方法](desktop/tests/README.md) | 服务端、浏览器、真实 Windows 窗口、模拟器和性能基准 |
+| [产品分析与功能规划](docs/产品分析与功能规划.md) | 目标用户、竞争方案、五项后续优先功能与验证方法 |
 
-共用编辑器模块分别存放在 `desktop/shared` 和 `android/app/editor/shared`，以便两个源码压缩包都可以独立构建。同步修改后请重新生成两端资源。Android 发布密钥由发布者单独保管，自行生成的密钥不能覆盖已发布版本。
-
-第三方组件的许可证见桌面程序资源目录、[Node 许可](desktop/Node-LICENSE) 和 [Android 许可](android/app/assets/licenses.txt)。
+共享编辑和预览模块以 `desktop/shared` 为准，安卓源代码副本在 `android/app/editor/shared`。修改后先校验两端，再重新打包网页。第三方许可见[桌面 Node 许可](desktop/Node-LICENSE)、桌面应用资源目录及[安卓许可](android/app/assets/licenses.txt)。

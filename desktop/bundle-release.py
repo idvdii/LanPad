@@ -4,8 +4,13 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 source=Path(__file__).resolve().parent
-dist=Path(sys.argv[1] if len(sys.argv)>1 else source/'../pack55').resolve()
-tag='5.5.0'
+dist=Path(sys.argv[1] if len(sys.argv)>1 else source/'../pack-desktop').resolve()
+package=json.loads((source/'package.json').read_text(encoding='utf-8'))
+tag=package['version']
+short_version=tag.split('-')[0]
+build=str(package['lanpadBuild'])
+assert len(short_version.split('.'))==3 and all(n.isdecimal() for n in short_version.split('.'))
+assert build.isdecimal() and int(build)>0
 product='同桌'
 electron=source/'node_modules'/'electron'
 ev=json.loads((electron/'package.json').read_text(encoding='utf-8'))['version']
@@ -59,7 +64,7 @@ def mac(arch):
             if new==plist_name:
                 meta=plistlib.loads(base.read(old))
                 meta.update(dict(CFBundleIdentifier='cn.lanpad.desktop',CFBundleDisplayName=product,CFBundleName=product,
-                    CFBundleShortVersionString=tag,CFBundleVersion=tag,CFBundleIconFile='LanPad.icns',
+                    CFBundleShortVersionString=short_version,CFBundleVersion=build,CFBundleIconFile='LanPad.icns',
                     ElectronAsarIntegrity=mac_asar,LSApplicationCategoryType='public.app-category.productivity',
                     NSLocalNetworkUsageDescription='在局域网中发现你选择的电脑和手机，共享文件与协作文档。',
                     NSBonjourServices=['_lanpad._tcp']))
@@ -81,6 +86,7 @@ def mac(arch):
         assert z.read(resource+'app.asar')==asar
         meta=plistlib.loads(z.read(plist_name))
         assert meta['ElectronAsarIntegrity']==mac_asar
+        assert meta['CFBundleShortVersionString']==short_version and meta['CFBundleVersion']==build
         exe=prefix+'MacOS/'+meta['CFBundleExecutable']
         assert stat.S_IMODE(z.getinfo(exe).external_attr>>16)&0o111
         magic,cpu=struct.unpack_from('<II',z.read(exe))

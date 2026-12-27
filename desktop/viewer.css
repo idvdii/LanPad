@@ -4,6 +4,11 @@
 #viewer #screen>audio{width:min(85%,620px)}
 #viewer #screen iframe{width:100%;height:100%;border:0}
 #viewer .pv-actions{display:flex;gap:4px}#viewer .pv-actions button{min-width:36px;padding:7px}
+#viewer .pv-actions:empty{display:none}
+#viewer #filename{min-width:0}
+#viewer>.row>button{flex-shrink:0}
+#viewer .pv-actions button:nth-child(2){min-width:62px;font-variant-numeric:tabular-nums}
+#viewer :focus-visible{outline:2px solid #6ec4b3;outline-offset:2px}
 #viewer.file-view{background:#fafbfd;color:#1a3744}
 #viewer.file-view button{background:#edf3f3;color:#18584f}
 #viewer.file-view button:hover{background:#dcefeb}
@@ -27,4 +32,12 @@
 #list.tiles .name .lp-file-stamp.sheet{color:#1a7459;background:#eef8f2}
 #list.tiles .name .lp-file-stamp.slides{color:#be5f21;background:#fdf4e9}
 #list.tiles .name .lp-file-stamp.pdf{color:#b3463e;background:#fff0ee}
-@media(max-width:620px){#viewer .pv-format{display:none}#viewer[open]{padding:9px 6px}#viewer .row{gap:5px}#viewer button{padding:8px}#viewer .pv-actions{gap:2px}}
+@media(max-width:620px){
+ #viewer .pv-format{display:none}
+ #viewer[open]{padding:9px 6px}
+ #viewer .row{gap:5px}
+ #viewer .row:first-child{flex-wrap:wrap}
+ #viewer #filename{flex:1 0 100%;padding:2px 5px}
+ #viewer .pv-actions{gap:2px;margin-right:auto}
+ #viewer button,#viewer .pv-root button{padding:8px}
+}

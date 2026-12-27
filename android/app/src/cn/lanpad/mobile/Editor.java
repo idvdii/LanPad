@@ -19,27 +19,34 @@ final class Editor {
     final Lan link;
     volatile WebView view;
     WebSocket channel;
-    volatile boolean allowed,done;
-    boolean inside,unsaved,loaded,attempted,unavailable;
+    volatile boolean allowed,done,blocked;
+    boolean inside,unsaved,loaded,attempted;
     volatile int epoch=0;
-    int sent=0;
-    final Deque<String> queue=new ArrayDeque<>();
-    long pendingBytes;
+    SyncWindow window;
     String state="正在连接";
     Editor(MainActivity context,Lan l){a=context;link=l;allowed=l.info.optBoolean("docs");}
     void start(){openSocket();}
     void rights(boolean value){
         if(!value&&a.preview!=null&&a.preview.doc)a.preview.dismiss();
-        allowed=value;resetView();++epoch;if(channel!=null)channel.cancel();openSocket();
+        if(!value&&unsaved)a.note("电脑已收回文档权限。最后的修改可能未保存。");
+        allowed=value;resetView();restartSocket();
     }
     void destroy(){done=true;++epoch;if(channel!=null)channel.cancel();resetView();}
     void resetView(){
-        choosing=null;Call old=sending;if(old!=null)old.cancel();sending=null;
-        inside=loaded=unsaved=attempted=unavailable=false;pendingBytes=0;queue.clear();
+        choosing=null;Call old=sending.getAndSet(null);if(old!=null)old.cancel();
+        inside=loaded=unsaved=attempted=blocked=false;
+        state="正在连接";
         if(view!=null){
             if(view.getParent() instanceof ViewGroup)((ViewGroup)view.getParent()).removeView(view);
             view.removeJavascriptInterface("Pad");view.stopLoading();view.destroy();view=null;
         }
+    }
+    void editorUnavailable(){
+        if(unsaved)a.note("编辑器已关闭。最后的修改可能未保存。");
+        boolean wasLoaded=loaded;
+        resetView();attempted=true;
+        if(wasLoaded)restartSocket();
+        if(a.tab==2)a.show(2);
     }
     void back(){js("window.toList&&toList()");}
     void show(){
@@ -63,7 +70,7 @@ final class Editor {
                 @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){return r.isForMainFrame()?Preview.page(a,r,"editor.html"):thumbnail(v,r);}
                 @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail why){
-                    if(view==v){resetView();attempted=unavailable=true;if(a.tab==2)a.show(2);}return true;
+                    if(view==v)editorUnavailable();return true;
                 }
             });
             view.addJavascriptInterface(new DocBridge(view),"Pad");
@@ -71,14 +78,11 @@ final class Editor {
             view.loadUrl(Preview.BASE+"editor.html");
             // Some older system WebViews initialize but cannot execute the editor.
             a.ui.postDelayed(()->{
-                if(!done&&!loaded&&view==initial){
-                    resetView();attempted=unavailable=true;
-                    if(a.tab==2)a.show(2);
-                }
+                if(!done&&!loaded&&view==initial)editorUnavailable();
             },8500);
-        }catch(Exception|LinkageError e){resetView();attempted=unavailable=true;}
+        }catch(Exception|LinkageError e){resetView();attempted=true;}
     }
-    private volatile Call sending;
+    private final java.util.concurrent.atomic.AtomicReference<Call> sending=new java.util.concurrent.atomic.AtomicReference<>();
     private String choosing;
     private WebResourceResponse thumbnail(WebView owner,WebResourceRequest r){
         if(!Preview.local(r)||!allowed||done||view!=owner||a.link!=link||link.closed)return Preview.blocked();
@@ -105,8 +109,12 @@ final class Editor {
         }catch(Exception ignored){if(response!=null)response.close();return Preview.blocked();}
     }
     void choose(String ticket,boolean picture){
-        if(!inside||!allowed||a.tab!=2||ticket==null||!ticket.matches("[0-9]{1,18}"))return;
-        if(choosing!=null||sending!=null){a.note("请等待上一项插入完成");return;}
+        if(ticket==null||!ticket.matches("[0-9]{1,18}"))return;
+        if(!inside||!allowed||a.tab!=2||blocked||choosing!=null||sending.get()!=null){
+            js("window.assetResult('"+ticket+"',null)");
+            if(choosing!=null||sending.get()!=null)a.note("请等待上一项插入完成");
+            return;
+        }
         choosing=ticket;
         try{
             Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(picture?"image/*":"*/*");
@@ -115,13 +123,13 @@ final class Editor {
     }
     void picked(Uri data){
         String token=choosing;if(token==null)return;
-        int id=epoch;
-        if(!allowed||done||view==null||a.link!=link){choosing=null;return;}
+        WebView owner=view;
+        if(!allowed||done||view==null||blocked||a.link!=link){choosing=null;return;}
         if(data==null){choosing=null;js("window.assetResult('"+token+"',null)");return;}
         status("正在插入附件");
         a.async(()->{
             Transfers.Local file=new Transfers.Local(a.getContentResolver(),data);
-            Lan.require(file.size>=0&&file.size<=64*1048576L,"请选择大小已知且不超过 64 MB 的附件");
+            Lan.require(file.size>=0&&file.size<=64*1048576L,"请选择大小已知且不超过 64 MiB 的附件");
             Lan.require(ReturnChannel.safe(file.name),"附件名称不可用");
             RequestBody body=new RequestBody(){
                 @Override public MediaType contentType(){return MediaType.parse("application/octet-stream");}
@@ -131,7 +139,7 @@ final class Editor {
                         if(in==null)throw new IOException("Empty file");
                         byte[] buf=new byte[65536];long count=0;int n;
                         while((n=in.read(buf))!=-1){
-                            if(!allowed||done||id!=epoch||link.closed||count+n>file.size)throw new InterruptedIOException();
+                            if(!allowed||done||blocked||view!=owner||link.closed||count+n>file.size)throw new InterruptedIOException();
                             sink.write(buf,0,n);count+=n;
                         }
                         if(count!=file.size)throw new IOException("File changed");
@@ -139,9 +147,9 @@ final class Editor {
                 }
             };
             Call call=link.newCall(link.request("/attach?name="+Uri.encode(file.name)).post(body).build());
-            sending=call;
+            Lan.require(owner==view&&sending.compareAndSet(null,call),"附件操作已结束");
             try{
-                Lan.require(allowed&&!done&&id==epoch&&!link.closed,"会话已结束");
+                Lan.require(allowed&&!done&&!blocked&&owner==view&&!link.closed,"会话已结束");
                 try(Response res=call.execute()){
                     Lan.check(res);
                     org.json.JSONObject obj=new org.json.JSONObject(Lan.small(res,4096));
@@ -149,13 +157,16 @@ final class Editor {
                     Lan.require(name.equals(file.name)&&Preview.asset(key,name)!=null,"附件信息有误");
                     return new org.json.JSONObject().put("name",name).put("id",key).toString();
                 }
-            }finally{if(sending==call)sending=null;}
+            }finally{sending.compareAndSet(call,null);}
         },result->{
-            if(done||id!=epoch||!allowed||a.link!=link)return;
+            if(done||owner!=view||!allowed||blocked||a.link!=link)return;
             choosing=null;js("window.assetResult('"+token+"',"+result+")");
+            if("正在插入附件".equals(state))status(channel==null?"等待重连":unsaved?"正在保存":"已同步");
         },error->{
-            if(done||id!=epoch||!allowed||a.link!=link)return;
-            choosing=null;js("window.assetResult('"+token+"',null)");status(unsaved?"正在保存":"已同步");a.note(Lan.describe(error));
+            if(done||owner!=view||!allowed||blocked||a.link!=link)return;
+            choosing=null;js("window.assetResult('"+token+"',null)");
+            if("正在插入附件".equals(state))status(channel==null?"等待重连":unsaved?"正在保存":"已同步");
+            a.note(Lan.describe(error));
         });
     }
     final class DocBridge {
@@ -169,49 +180,96 @@ final class Editor {
             a.post(()->{if(current())choose(token,picture);});
         }
         @JavascriptInterface public void ready(){
-            a.post(()->{if(!current())return;loaded=true;status(state);while(!queue.isEmpty())js(queue.removeFirst());pendingBytes=0;});
+            a.post(()->{
+                if(!current()||loaded)return;
+                loaded=true;status("正在连接");restartSocket();
+            });
+        }
+        @JavascriptInterface public void blocked(){
+            a.post(()->{if(current())block("同步数据不完整。请复制未保存的内容，再重新连接。");});
         }
         @JavascriptInterface public void inside(boolean value){
             a.post(()->{if(current()){inside=value;if(a.tab==2)a.tabs.setVisibility(value?View.GONE:View.VISIBLE);}});
         }
         @JavascriptInterface public void send(String data){
-            if(data==null||data.length()>22*1024*1024)return;
+            // JavascriptInterface calls arrive off the main thread. Decode there
+            // so paste/reconnect payloads don't pause navigation or painting.
+            final ByteString update;
+            try{
+                if(data==null||data.length()>SyncWindow.MAX_BASE64)throw new IllegalArgumentException();
+                byte[] bytes=Base64.decode(data,Base64.NO_WRAP);
+                if(bytes.length<3||bytes.length>SyncWindow.MAX_MESSAGE||bytes[0]!=1)throw new IllegalArgumentException();
+                update=ByteString.of(bytes);
+            }catch(IllegalArgumentException|OutOfMemoryError e){
+                a.post(()->{
+                    if(current()){unsaved=true;block("修改过大，无法同步。请复制未保存的内容，再重新连接。");}
+                });
+                return;
+            }
             a.post(()->{
-                if(!current())return;
-                try{
-                    byte[] b=Base64.decode(data,Base64.NO_WRAP);
-                    if(b.length<2||b[0]!=1)return;
-                    unsaved=true;
-                    if(channel!=null&&channel.send(ByteString.of(b))){sent++;status("正在保存");}
-                    else status("等待重连");
-                }catch(IllegalArgumentException ignored){}
+                if(!current()||blocked)return;
+                unsaved=true;
+                if(channel!=null&&window.canSend()&&channel.send(update)){window.sent();status("正在保存");}
+                else status("等待重连");
             });
         }
     }
     void js(String s){if(view!=null&&!done)view.evaluateJavascript(s,null);}
     void status(String text){state=text;if(loaded)js("window.syncState&&syncState("+org.json.JSONObject.quote(text)+")");}
-    void receive(ByteString bytes){
-        if(!allowed||bytes.size()<2||(bytes.getByte(0)!=0&&bytes.getByte(0)!=1))return;
-        if(bytes.size()>12*1024*1024||pendingBytes+bytes.size()>16*1024*1024){status("文档过大，请在电脑上查看");return;}
-        String call="window.rx&&rx('"+bytes.base64()+"')";
-        if(loaded)js(call);
-        else{queue.add(call);pendingBytes+=bytes.size();}
+    void block(String reason){
+        if(done||blocked)return;
+        blocked=true;choosing=null;
+        if(window!=null)window.block();
+        Call old=sending.getAndSet(null);if(old!=null)old.cancel();
+        js("window.syncBlocked&&syncBlocked("+org.json.JSONObject.quote(reason)+")");
+        restartSocket();
+    }
+    void restartSocket(){
+        ++epoch;
+        if(channel!=null){channel.cancel();channel=null;}
+        openSocket();
     }
     void openSocket(){
         if(done||link!=a.link||link.closed)return;
         String room=link.info.optString("room");
-        if(!room.matches("[a-f0-9]{64}\\.yjs"))return;
-        int id=++epoch;sent=0;
+        if(!room.matches("[a-f0-9]{64}\\.yjs")){status("同步地址无效，请重新连接");return;}
+        int id=++epoch;
+        SyncWindow current=window=new SyncWindow();
+        boolean fileEvents=SyncWindow.filesOnly(allowed,loaded,blocked);
+        String suffix=fileEvents&&link.info.optBoolean("filesOnlySync")?"?files=1":"";
         try{
-            channel=link.sync=link.client.newWebSocket(link.request("/sync/"+room).build(),new WebSocketListener(){
-                @Override public void onOpen(WebSocket ws,Response r){a.post(()->{if(id==epoch)status("同步中");});}
-                @Override public void onMessage(WebSocket ws,ByteString b){a.post(()->{if(id==epoch)receive(b);});}
+            channel=link.sync=link.client.newWebSocket(link.request("/sync/"+room+suffix).build(),new WebSocketListener(){
+                @Override public void onOpen(WebSocket ws,Response r){a.post(()->{if(id==epoch&&!fileEvents)status("同步中");});}
+                @Override public void onMessage(WebSocket ws,ByteString b){
+                    // Older desktop builds always send a snapshot on connect.
+                    // Ignore it while there is no editor to consume it.
+                    if(fileEvents||id!=epoch||current.blocked())return;
+                    int size=b.size(),kind=size==0?-1:b.getByte(0);
+                    if(kind==2)return;
+                    if((kind!=0&&kind!=1)||!current.reserve(size)){
+                        current.block();
+                        a.post(()->{if(id==epoch)block("文档数据过大或不完整。请复制未保存的内容，在电脑上查看。");});
+                        return;
+                    }
+                    final String call;
+                    try{call="window.rx&&rx('"+b.base64()+"')";}
+                    catch(OutOfMemoryError e){
+                        current.block();
+                        a.post(()->{if(id==epoch)block("手机内存不足。请复制未保存的内容，在电脑上查看。");});
+                        return;
+                    }
+                    a.post(()->{
+                        if(id!=epoch||current.blocked()||done||view==null)return;
+                        if(kind==0)current.receivedInitial();
+                        view.evaluateJavascript(call,ignored->current.release(size));
+                    });
+                }
                 @Override public void onMessage(WebSocket ws,String s){
                     a.post(()->{
                         if(id!=epoch||link!=a.link)return;
-                        if(s.equals("folders")||s.equals("limited"))a.reloadInfo(false);
-                        else if(s.equals("files")&&a.tab==1&&a.tasks.activeCount()==0)a.files.refresh();
-                        else if(s.equals("saved"+sent)){unsaved=false;status("已同步");}
+                        if(s.equals("folders")||s.equals("limited")&&!fileEvents)a.reloadInfo(false);
+                        else if(s.equals("files")&&a.tab==1)a.files.scheduleRefresh();
+                        else if(current.acknowledges(s)){unsaved=false;status("已同步");}
                         else if(s.equals("error"))status("电脑保存失败");
                     });
                 }
@@ -219,11 +277,14 @@ final class Editor {
                 @Override public void onClosed(WebSocket ws,int c,String s){retry();}
                 @Override public void onFailure(WebSocket ws,Throwable e,Response r){retry();}
                 private void retry(){
-                    a.post(()->{if(id!=epoch||done)return;channel=null;status("等待重连");a.reloadInfo(false);
+                    a.post(()->{if(id!=epoch||done)return;channel=null;if(!fileEvents)status("等待重连");a.reloadInfo(false);
                         a.ui.postDelayed(()->{if(!done&&id==epoch)openSocket();},3200);
                     });
                 }
             });
-        }catch(Exception e){status("无法连接");}
+        }catch(Exception e){
+            if(!fileEvents)status("无法连接");
+            a.ui.postDelayed(()->{if(!done&&id==epoch)openSocket();},3200);
+        }
     }
 }

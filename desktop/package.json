@@ -1,14 +1,19 @@
 {
   "name": "lanpad-desktop",
-  "version": "5.5.0",
+  "version": "5.6.0-rc.4",
+  "lanpadBuild": 50594,
   "description": "同桌 · 局域网共享文件与文档协作",
   "private": true,
   "main": "shell.cjs",
   "scripts": {
     "build": "node build.cjs",
-    "package:windows": "node package-app.cjs ../pack55 win32 x64",
-    "package:mac-arm64": "node package-app.cjs ../pack55 darwin arm64",
-    "package:mac-x64": "node package-app.cjs ../pack55 darwin x64"
+    "test": "node tests/run.cjs",
+    "test:ui": "node tests/run.cjs --ui",
+    "test:window": "node tests/window.cjs",
+    "bench": "node tests/server-benchmark.cjs && node tests/browser-benchmark.cjs",
+    "package:windows": "node package-app.cjs ../pack-desktop win32 x64",
+    "package:mac-arm64": "node package-app.cjs ../pack-desktop darwin arm64",
+    "package:mac-x64": "node package-app.cjs ../pack-desktop darwin x64"
   },
   "keywords": [],
   "author": "",

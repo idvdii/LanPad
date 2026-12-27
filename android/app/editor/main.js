@@ -1,18 +1,20 @@
 import './compat.js'
 import {mountTables,blockFormats} from './shared/blocks.js'
+import {reconnectUpdate} from './shared/sync.js'
 import * as Y from 'yjs'
 import Quill from 'quill'
 import {QuillBinding} from 'y-quill'
 const $=id=>document.getElementById(id)
 const doc=new Y.Doc(),titles=doc.getMap('titles'),stats=doc.getMap('stats')
-let binding=null,editor=null,active='',ready=false,sent=0
+let binding=null,editor=null,active='',ready=false,blocked=false
 function send(update){
  const body=new Uint8Array(update.length+1);body[0]=1;body.set(update,1)
+ if(typeof body.toBase64==='function'){Pad.send(body.toBase64());return}
  let s=''
  for(let i=0;i<body.length;i+=8192)s+=String.fromCharCode.apply(null,body.subarray(i,i+8192))
  Pad.send(btoa(s))
 }
-doc.on('update',(b,origin)=>{if(ready&&origin!=='remote')send(b)})
+doc.on('update',(b,origin)=>{if(ready&&!blocked&&origin!=='remote')send(b)})
 const validAsset=v=>v&&typeof v.name==='string'&&v.name.length<=255&&/^[0-9a-f]{48}$/.test(v.id)&&!/[\\/\x00]/.test(v.name)
 class Embed extends Quill.import('blots/embed'){
  static create(v){
@@ -39,21 +41,33 @@ class Embed extends Quill.import('blots/embed'){
 Embed.blotName='attachment';Embed.tagName='SPAN';Embed.className='attachment'
 Quill.register(Embed)
 function list(){
- const l=$('documents');l.textContent=''
+ if(active){
+  if(active!=='note'&&document.activeElement!==$('title'))$('title').value=titles.get(active)||''
+  return
+ }
+ const l=$('documents'),items=document.createDocumentFragment()
+ const search=$('search').value.trim().toLowerCase()
  let count=0
  const keys=Array.from(titles.keys()).sort((a,b)=>(stats.get(b)?.time||0)-(stats.get(a)?.time||0))
  for(const id of keys){
   if(!/^(?:first|d[0-9]+-[0-9]+)$/.test(id))continue
   const title=String(titles.get(id)||'未命名文档')
-  if(!title.toLowerCase().includes($('search').value.trim().toLowerCase()))continue
+  if(!title.toLowerCase().includes(search))continue
   const b=document.createElement('button'),icon=document.createElement('span'),main=document.createElement('span'),arrow=document.createElement('span')
   icon.className='file';icon.textContent='≡';main.textContent=title;arrow.className='arrow';arrow.textContent='›'
-  b.append(icon,main,arrow);b.onclick=()=>openDoc(id);l.appendChild(b);count++
+  icon.setAttribute('aria-hidden','true');arrow.setAttribute('aria-hidden','true')
+  b.append(icon,main,arrow);b.onclick=()=>openDoc(id);items.appendChild(b);count++
  }
+ l.textContent='';l.appendChild(items)
  $('noItems').hidden=count>0||!ready
- if(active&&active!=='note'&&document.activeElement!==$('title'))$('title').value=titles.get(active)||''
+ $('noItems').textContent=search?'没有匹配的文档':'还没有协作文档'
 }
-$('search').oninput=list
+let listFrame
+function scheduleList(){
+ if(listFrame)return
+ listFrame=requestAnimationFrame(()=>{listFrame=null;list()})
+}
+$('search').oninput=scheduleList
 let tables=null,last={index:0,length:0},pending=null,number=0,bookmark=null
 function here(){
  const r=editor.getSelection()||last,n=editor.getLength()-1
@@ -76,7 +90,7 @@ function focus(range){
  editor.focus({preventScroll:true});editor.setSelection(range,'silent');last=range
 }
 function apply(name,value,range){
- if(!editor||!active)return
+ if(!editor||!active||blocked)return
  hide()
  if(name==='undo'||name==='redo'){editor.history[name]();return}
  if(name==='table'){document.activeElement?.blur();tables?.picker(range.index);return}
@@ -118,7 +132,7 @@ function toast(s){$('hint').textContent=s;$('hint').hidden=false;clearTimeout(to
 window.assetResult=(ticket,value)=>{
  if(pending?.ticket!==ticket)return
  const job=pending;pending=null
- if(!validAsset(value))return
+ if(blocked||!validAsset(value))return
  if(!titles.has(job.id)){toast('原文档已被移除');return}
  const point=Y.createAbsolutePositionFromRelativePosition(job.point[0],doc)
  if(!point||point.type!==doc.getText(job.id)){toast('原插入位置已变动，请重新插入');return}
@@ -143,7 +157,7 @@ function add(root,tag,text,action){
  root.appendChild(e);return e
 }
 function panel(mode){
- if(!editor)return
+ if(!editor||blocked&&mode!=='outline')return
  const range=here(),format=editor.getFormat(range)
  bookmark=anchor(range);document.activeElement?.blur()
  const body=$('actions');body.textContent='';$('panel').hidden=false
@@ -178,7 +192,7 @@ function panel(mode){
 function linkSheet(){
  const body=$('actions'),range=restore(bookmark)
  body.textContent='';$('sheetTitle').textContent='添加链接'
- const url=add(body,'input','');url.type='url';url.placeholder='https://';url.value=editor.getFormat(range).link||''
+ const url=add(body,'input','');url.type='url';url.placeholder='https://';url.setAttribute('aria-label','链接地址');url.value=editor.getFormat(range).link||''
  const actions=add(body,'div','');actions.className='linkBtns'
  add(actions,'button','移除链接',()=>{apply('link',false,restore(bookmark))})
  const save=()=>{
@@ -206,11 +220,11 @@ $('tools').onclick=e=>{
 
 let timer
 function openDoc(id){
- if(!ready)return
+ if(!ready||active||id!=='note'&&!titles.has(id))return
  active=id
  const note=id==='note'
  $('home').hidden=true;$('detail').hidden=false
- $('backTitle').textContent=note?'实时文本':'协作文档';$('tools').hidden=note;$('title').hidden=note;$('outline').hidden=note
+ $('backTitle').textContent=note?'实时文本':'协作文档';$('tools').hidden=note||blocked;$('title').hidden=note;$('outline').hidden=note
  $('title').value=note?'':titles.get(id)||''
  $('editor').textContent=''
  editor=new Quill($('editor'),{
@@ -221,20 +235,23 @@ function openDoc(id){
  })
  binding=new QuillBinding(doc.getText(id),editor)
  editor.history.clear()
+ editor.enable(!blocked)
+ editor.root.setAttribute('aria-label',note?'实时文本':'文档正文')
  editor._lpId=id;last={index:0,length:0}
  if(!note)tables=mountTables(editor,doc,()=>stamp(id))
  editor.on('selection-change',range=>{if(range)last=range})
  editor.on('text-change',(a,b,src)=>{
-  if(src!=='user'||note)return
-  clearTimeout(timer);timer=setTimeout(()=>{if(active===id)stamp(id)},800)
+  if(src!=='user'||note||blocked)return
+  clearTimeout(timer);timer=setTimeout(()=>{timer=null;if(active===id)stamp(id)},800)
  })
  Pad.inside(true)
 }
-function stamp(id){stats.set(id,{time:Date.now(),author:stats.get(id)?.author||'Android'})}
+function stamp(id){if(!blocked)stats.set(id,{time:Date.now(),author:stats.get(id)?.author||'Android'})}
 window.toList=()=>{
  const picker=document.querySelector('.lp-pick-cover')
  if(picker){picker.click();return}
  if(!$('panel').hidden){hide();return}
+ if(timer){clearTimeout(timer);timer=null;if(active&&active!=='note')stamp(active)}
  tables?.destroy();tables=null
  if(binding)binding.destroy()
  binding=null;active='';editor=null
@@ -243,30 +260,67 @@ window.toList=()=>{
  $('detail').hidden=true;$('home').hidden=false
  Pad.inside(false);list()
 }
-$('title').oninput=()=>{if(active&&active!=='note'){titles.set(active,$('title').value);stamp(active)}}
+$('title').oninput=()=>{
+ if(active&&active!=='note'&&!blocked)doc.transact(()=>{titles.set(active,$('title').value);stamp(active)})
+}
+$('title').onblur=()=>{if(active&&active!=='note')$('title').value=titles.get(active)||''}
 $('title').onkeydown=e=>{
  if(e.key==='Enter'&&!e.isComposing&&editor){e.preventDefault();editor.focus();editor.setSelection(0)}
 }
 $('back').onclick=window.toList
 $('note').onclick=()=>openDoc('note')
 $('new').onclick=()=>{
- if(!ready)return
+ if(!ready||blocked)return
  const id='d'+Date.now()+'-'+doc.clientID
- titles.set(id,'');stamp(id);openDoc(id);$('title').focus()
+ doc.transact(()=>{titles.set(id,'');stamp(id)})
+ $('search').value='';openDoc(id);$('title').focus()
 }
-titles.observe(list)
-window.syncState=s=>{for(const e of document.querySelectorAll('.state'))e.textContent=s}
+titles.observe(scheduleList)
+stats.observe(()=>{if(!active)scheduleList()})
+function status(s){
+ for(const e of document.querySelectorAll('.state')){
+  e.textContent=s
+  e.classList.toggle('warning',blocked||/异常|失败|重连|断开|无法/.test(s))
+ }
+}
+window.syncState=s=>{if(!blocked)status(s)}
+// A skipped update invalidates the local history. Keep the visible text
+// available to copy, but do not resume editing until a fresh WebView loads.
+window.syncBlocked=message=>{
+ if(blocked)return
+ blocked=true;pending=null
+ Pad.blocked?.()
+ clearTimeout(timer);timer=null
+ hide();document.querySelector('.lp-pick-cover')?.click()
+ $('tools').hidden=true;$('new').disabled=true;$('title').readOnly=true
+ editor?.disable();tables?.refresh()
+ status('同步暂停')
+ for(const banner of document.querySelectorAll('.blocked')){
+  banner.textContent=message||'同步暂停。请复制未保存的内容，再重新连接。'
+  banner.hidden=false
+ }
+}
 window.rx=s=>{
+ if(blocked)return
  try{
-  const b=atob(s),u=new Uint8Array(b.length-1)
-  for(let i=1;i<b.length;i++)u[i-1]=b.charCodeAt(i)
-  Y.applyUpdate(doc,u,'remote')
-  if(b.charCodeAt(0)===0){
-   ready=true
-   send(Y.encodeStateAsUpdate(doc))
-   $('note').disabled=$('new').disabled=false;list()
+  let bytes
+  if(typeof Uint8Array.fromBase64==='function')bytes=Uint8Array.fromBase64(s)
+  else{
+   const b=atob(s)
+   bytes=new Uint8Array(b.length)
+   for(let i=0;i<b.length;i++)bytes[i]=b.charCodeAt(i)
   }
- }catch(e){window.syncState('同步异常，请重新连接')}
+  const type=bytes[0]
+  if(bytes.length<3||type!==0&&type!==1)throw Error('无法读取同步数据')
+  const u=bytes.subarray(1)
+  Y.applyUpdate(doc,u,'remote')
+  if(type===0){
+   const delta=reconnectUpdate(doc,u,!ready)
+   ready=true
+   send(delta)
+   $('note').disabled=$('new').disabled=false;scheduleList()
+  }
+ }catch{window.syncBlocked('同步数据不完整。请复制未保存的内容，再重新连接。')}
 }
 document.addEventListener('click',e=>{if(e.target.closest('a'))e.preventDefault()},true)
 Pad.ready()

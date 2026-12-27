@@ -45,7 +45,7 @@ public final class ScannerActivity extends Ui implements TextureView.SurfaceText
         surface=fill(page,new FrameLayout(this));
         preview=new TextureView(this);preview.setSurfaceTextureListener(this);surface.addView(preview);
         surface.addView(new Finder(this),new FrameLayout.LayoutParams(MATCH,MATCH));
-        hint=text("在电脑右上角打开「连接信息」\n将「安卓扫码连接」二维码放进框内",15,WHITE,false);
+        hint=text("电脑选好共享文件夹后会显示二维码\n也可点「连接信息 → 手机扫码」重新打开",15,WHITE,false);
         hint.setGravity(Gravity.CENTER);hint.setLineSpacing(dp(5),1);item(page,pad(hint,24,14),0);
         LinearLayout choose=btn(R.drawable.i_image,"从相册识别",0xff24423d,WHITE,this::album);
         add(page,choose,MATCH,WRAP,0,24,4,24,20);

@@ -125,10 +125,38 @@ function word(book){
  return {root}
 }
 const column=name=>{let v=0;for(const c of (name.match(/^[a-z]+/i)?.[0]||'').toUpperCase())v=v*26+c.charCodeAt(0)-64;return v-1}
+const dateIDs=new Set([14,15,16,17,22,27,28,29,30,31,36,50,57])
+const timeIDs=new Set([18,19,20,21,22])
+function timeFormat(id,custom){
+ // Match the first display pattern only. Discard quoted literals, escaped
+ // characters and locale/color directives before looking for date tokens.
+ const pattern=(custom||'').split(';')[0].replace(/"[^"]*"|\\.|\[[^\]]*\]/g,'')
+ const date=dateIDs.has(id)||/[yd]/i.test(pattern)
+ const time=timeIDs.has(id)||/[hs]/i.test(pattern)&&!/\[[hms]+\]/i.test(custom||'')
+ return date||time?{date,time}:null
+}
+function calendar(text,format,mac){
+ const serial=Number(text)
+ if(!format||!Number.isFinite(serial)||serial<0||serial>2958465)return text
+ let day=Math.floor(serial)+(mac?1462:0)
+ const seconds=Math.round((serial%1)*86400)
+ if(seconds===86400&&format.time)day++
+ if(day>2958465)return text
+ // Excel retains a fictitious 1900-02-29 for serial 60.
+ const date=day===60?'1900-02-29':new Date((day-25569+(day<60?1:0))*86400000).toISOString().slice(0,10)
+ const time=new Date(seconds*1000).toISOString().slice(11,19)
+ return [format.date&&date,format.time&&time].filter(Boolean).join(' ')
+}
 function excel(book){
  const path='xl/workbook.xml',doc=book.xml(path),rel=book.links(path)
  const strings=tags(book.xml('xl/sharedStrings.xml'),'si').map(s=>tags(s,'t').map(t=>t.textContent).join(''))
- const styles=kids(one(book.xml('xl/styles.xml'),'cellXfs'),'xf').map(n=>+attr(n,'numFmtId'))
+ const mac=/^(?:1|true)$/i.test(attr(one(doc,'workbookPr'),'date1904'))
+ const styleDoc=book.xml('xl/styles.xml')
+ const custom=new Map(tags(styleDoc,'numFmt').map(n=>[+attr(n,'numFmtId'),attr(n,'formatCode')]))
+ const styles=kids(one(styleDoc,'cellXfs'),'xf').map(n=>{
+  const id=+attr(n,'numFmtId')
+  return timeFormat(id,custom.get(id))
+ })
  const sheets=[];let budget=64000,truncated=false
  for(const tab of tags(doc,'sheet')){
   if(attr(tab,'state')==='veryHidden'||attr(tab,'state')==='hidden')continue
@@ -147,16 +175,15 @@ function excel(book){
     const pos=column(attr(cell,'r'));if(pos>=0)x=pos
     if(x>=128){truncated=true;break}
     let text=child(cell,'v')?.textContent||'',kind=attr(cell,'t')
-    if(kind==='s')text=strings[+text]||''
+    if(!text&&child(cell,'f'))text='='+child(cell,'f').textContent
+    else if(kind==='s')text=text?strings[+text]||'':''
     else if(kind==='inlineStr')text=tags(cell,'t').map(t=>t.textContent).join('')
-    else if(kind==='b')text=text==='1'?'TRUE':'FALSE'
-    else if(text&&[14,15,16,17,22,27,28,29,30,31,36,50,57].includes(styles[+attr(cell,'s')])&&+text>0&&+text<2958466)
-     text=new Date(Math.round((+text-25569)*86400000)).toISOString().slice(0,10)
-    else if(!text&&child(cell,'f'))text='='+child(cell,'f').textContent
+    else if(kind==='b'&&text)text=text==='1'?'TRUE':'FALSE'
+    else if(text&&(!kind||kind==='n'))text=calendar(text,styles[+attr(cell,'s')],mac)
     row[x++]=text
    }
    if(row.length)rows[y>=0?y:idx]=row
-   idx++
+   idx=y>=0?y+1:idx+1
   }
   sheets.push({name:attr(tab,'name'),rows})
  }
@@ -270,9 +297,41 @@ function openDocument(book,kind){
  const doc=book.xml('content.xml')
  if(!doc)throw Error('未找到文档正文')
  if(kind==='sheet'){
-  const sheets=tags(doc,'table').slice(0,25).map((s,i)=>({name:attr(s,'table:name')||'工作表 '+(i+1),rows:tags(s,'table-row').slice(0,1000).map(r=>kids(r,'table-cell').slice(0,64).map(c=>c.textContent))}))
+  const tables=tags(doc,'table')
+  const sheets=[]
+  let budget=60000
+  const copies=(n,key)=>Math.floor(clamp(attr(n,'table:number-'+key+'-repeated')||1,1,1000000))
+  for(const table of tables.slice(0,25)){
+   const sheet={name:attr(table,'table:name')||'工作表 '+(sheets.length+1),rows:[]}
+   let position=0
+   for(const row of tags(table,'table-row')){
+    const values=[]
+    let column=0
+    // ODS writers often represent blank gaps and trailing blank space by
+    // repeated cells or rows. Advance logical indices without allocating them.
+    for(const cell of kids(row)){
+     if(!['table-cell','covered-table-cell'].includes(cell.localName))continue
+     const count=copies(cell,'columns')
+     const value=tags(cell,'p').map(n=>n.textContent).join('\n')||attr(cell,'office:value')||attr(cell,'office:date-value')
+     if(value){
+      if(column+count>128)sheet.truncated=true
+      for(let i=column;i<Math.min(128,column+count);i++)values[i]=value
+     }
+     column+=count
+    }
+    const repeat=copies(row,'rows')
+    if(values.length){
+     const displayed=Math.max(0,Math.min(repeat,5000-position,Math.floor(budget/values.length)))
+     if(displayed<repeat)sheet.truncated=true
+     for(let i=0;i<displayed;i++)sheet.rows[position+i]=values
+     budget-=displayed*values.length
+    }
+    position+=repeat
+   }
+   sheets.push(sheet)
+  }
   if(!sheets.length)throw Error('没有可预览的工作表')
-  return {sheets}
+  return {sheets,truncated:tables.length>sheets.length}
  }
  if(kind==='slides')return {pages:tags(doc,'page').map(n=>tags(n,'p').map(p=>p.textContent).join('\n'))}
  const root=el('article','pv-paper')

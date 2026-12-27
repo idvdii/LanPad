@@ -1,10 +1,15 @@
 'use strict'
 const fs=require('node:fs'),p=require('node:path'),hash=require('node:crypto'),{PNG}=require('pngjs')
 const join=(...f)=>p.resolve(...f)
-const dist=join(process.argv[2]||'../pack55')
-const version='5.5.0',ev=require('./node_modules/electron/package.json').version
+const dist=join(process.argv[2]||'../pack-desktop')
+const {version,lanpadBuild}=require('./package.json')
+const shortVersion=version.split('-')[0]
+if(!/^\d+\.\d+\.\d+$/.test(shortVersion)||!Number.isInteger(lanpadBuild)||lanpadBuild<1)throw Error('Invalid app version')
+const ev=require('./node_modules/electron/package.json').version
 const target=process.argv[3]||'win32',arch=process.argv[4]||'x64'
 if(!['win32','darwin'].includes(target)||!['x64','arm64'].includes(arch))throw Error('unsupported target')
+// Always regenerate before copying so a previous build cannot be packaged silently.
+require('./build.cjs')()
 const output=join(dist,'dist-'+Date.now()),source=join(dist,'shell')
 fs.mkdirSync(source,{recursive:true})
 function icon(n){
@@ -49,7 +54,7 @@ async function main(){
  const local=fs.existsSync(file)
  if(local&&hash.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==require('./node_modules/electron/checksums.json')[bin])throw Error('runtime checksum mismatch')
  const {packager}=await import('@electron/packager')
- const [path]=await packager({dir:source,out:output,platform:target,arch,icon:join(dist,target==='win32'?'lanpad.ico':'lanpad.icns'),name:'同桌',executableName:'同桌',electronVersion:ev,...(local?{electronZipDir:dist}:{}),asar:true,prune:false,appVersion:version,appBundleId:'cn.lanpad.desktop',appCategoryType:'public.app-category.productivity',extendInfo:{NSLocalNetworkUsageDescription:'与您选择的电脑和手机在局域网内共享文件、协作文档。'},win32metadata:{ProductName:'同桌 LanPad',CompanyName:'LanPad',FileDescription:'同桌 · LanPad'},extraResource:[join(dist,'第三方许可.txt')]})
+ const [path]=await packager({dir:source,out:output,platform:target,arch,icon:join(dist,target==='win32'?'lanpad.ico':'lanpad.icns'),name:'同桌',executableName:'同桌',electronVersion:ev,...(local?{electronZipDir:dist}:{}),asar:true,prune:false,appVersion:shortVersion,buildVersion:target==='darwin'?String(lanpadBuild):shortVersion+'.'+lanpadBuild,appBundleId:'cn.lanpad.desktop',appCategoryType:'public.app-category.productivity',extendInfo:{NSLocalNetworkUsageDescription:'与您选择的电脑和手机在局域网内共享文件、协作文档。'},win32metadata:{ProductName:'同桌 LanPad',CompanyName:'LanPad',FileDescription:'同桌 · LanPad'},extraResource:[join(dist,'第三方许可.txt')]})
  if(!path)throw Error('No output produced')
  fs.writeFileSync(join(dist,'current-'+target+'-'+arch+'.txt'),path)
  console.log(path)

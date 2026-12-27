@@ -12,10 +12,7 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.*;
 import okhttp3.*;
-import okio.ByteString;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Direct connection to the user's actual LanPad service. Credentials stay in memory. */
@@ -32,28 +29,23 @@ final class Lan {
     }
     static String random(int bytes){byte[] b=new byte[bytes];RNG.nextBytes(b);return hex(b);}
     static String hash(byte[] data) throws Exception{return hex(MessageDigest.getInstance("SHA-256").digest(data));}
-    static boolean local(String ip){
-        String[] p=ip.split("\\.",-1);
-        if(p.length!=4)return false;
-        for(String n:p)if(!n.matches("0|[1-9][0-9]{0,2}")||Integer.parseInt(n)>255)return false;
-        int second=Integer.parseInt(p[1]);
-        return p[0].equals("10")||(p[0].equals("192")&&second==168)||(p[0].equals("172")&&second>=16&&second<=31);
-    }
-    static final class Notice extends IOException {Notice(String s){super(s);}}
+    static boolean local(String ip){return NearbyWire.privateIp(ip);}
+    static class Notice extends IOException {Notice(String s){super(s);}}
+    static final class SessionEnded extends Notice {SessionEnded(){super("会话结束，请重新连接");}}
     static void require(boolean test,String message) throws Notice{if(!test)throw new Notice(message);}
     static String describe(Throwable e){
         for(Throwable x=e;x!=null;x=x.getCause())if(x instanceof Notice)return x.getMessage();
-        if(e instanceof SocketTimeoutException)return "连接超时，请确认电脑仍在线，或检查审批是否已过期";
-        if(e instanceof SSLException||e instanceof CertificateException)return "电脑证书与连接信息不符或已过期，请重新扫码";
+        if(e instanceof SocketTimeoutException)return "连接超时，请确认对方仍在线，或检查申请是否已过期";
+        if(e instanceof SSLException||e instanceof CertificateException)return "设备标识已变化或证书已过期，请刷新列表或重新扫码";
         if(e instanceof SecurityException)return "访问权限不足，请检查局域网权限或重新选择文件";
-        if(e instanceof ConnectException||e instanceof NoRouteToHostException||e instanceof UnknownHostException)return "无法访问电脑，请确认 Wi-Fi、地址和防火墙放行。跨网段时，请从手机扫码连接可访问的电脑。";
+        if(e instanceof ConnectException||e instanceof NoRouteToHostException||e instanceof UnknownHostException)return "无法访问对方，请确认设备在同一个可互访的局域网，检查 Wi-Fi 和防火墙设置。";
         if(e instanceof FileNotFoundException)return "找不到文件，请刷新列表或重新选择";
         for(Throwable x=e;x!=null;x=x.getCause())
-            if(x instanceof EOFException||x instanceof SocketException)return "与电脑的连接已中断，请检查网络后重试";
-        if(e instanceof JSONException)return "未收到有效的同桌数据，请检查电脑版本";
+            if(x instanceof EOFException||x instanceof SocketException)return "与对方的连接已中断，请检查网络后重试";
+        if(e instanceof JSONException)return "未收到有效的同桌数据，请检查双方版本";
         if(e instanceof InterruptedIOException)return "操作已中断，请重试";
         if(e instanceof IOException&&e.getMessage()!=null&&e.getMessage().contains("ENOSPC"))return "手机空间不足";
-        return "操作未完成，请确认电脑在线、权限有效后重试";
+        return "操作未完成，请确认对方在线、权限有效后重试";
     }
     static class Target {
         final String address, fingerprint, pass;
@@ -89,43 +81,25 @@ final class Lan {
         }
     }
     static final class Device {
-        String address,fp,platform; boolean ready;
-        Device(String a,String f,String p,boolean r){address=a;fp=f;platform=p;ready=r;}
-    }
-    static List<Device> discover() throws Exception{
-        String nonce=random(16);
-        byte[] q=("LPD2?"+nonce).getBytes(UTF_8);
-        Map<String,Device> found=new LinkedHashMap<>();
-        LinkedHashSet<String> targets=new LinkedHashSet<>();
-        targets.add("255.255.255.255"); targets.add("239.255.176.51");
-        Enumeration<NetworkInterface> all=NetworkInterface.getNetworkInterfaces();
-        while(all!=null&&all.hasMoreElements()){
-            NetworkInterface i=all.nextElement();
-            if(!i.isUp()||i.isLoopback()||i.isVirtual()||i.isPointToPoint())continue;
-            for(InterfaceAddress a:i.getInterfaceAddresses())
-                if(a.getBroadcast()!=null&&local(a.getAddress().getHostAddress()))targets.add(a.getBroadcast().getHostAddress());
+        final String address,fp,platform,name;
+        final boolean ready,nearby;
+        Device(String a,String f,String p,boolean r){this(new NearbyWire.Peer(a,f,p,"",r,false));}
+        Device(NearbyWire.Peer peer){
+            address=peer.address;fp=peer.fp;platform=peer.platform;name=peer.name;ready=peer.ready;nearby=peer.nearby;
         }
-        try(MulticastSocket s=new MulticastSocket(0)){
-            s.setBroadcast(true);s.setTimeToLive(1);s.setSoTimeout(220);
-            long start=android.os.SystemClock.elapsedRealtime();int sends=0;
-            while(android.os.SystemClock.elapsedRealtime()-start<2100&&!Thread.currentThread().isInterrupted()&&found.size()<40){
-                if(sends<2&&android.os.SystemClock.elapsedRealtime()-start>=sends*720){
-                    for(String host:targets)try{s.send(new DatagramPacket(q,q.length,InetAddress.getByName(host),17651));}catch(IOException ignored){}
-                    sends++;
-                }
-                DatagramPacket reply=new DatagramPacket(new byte[164],164);
-                try{s.receive(reply);}catch(SocketTimeoutException e){continue;}
-                String ip=reply.getAddress().getHostAddress();
-                if(!local(ip)||reply.getPort()!=17651||reply.getLength()>160)continue;
-                String[] p=new String(reply.getData(),0,reply.getLength(),UTF_8).split("\\|",-1);
-                if(p.length==6&&p[0].equals("LPD2!")&&p[1].equals(nonce)&&p[2].matches(FP)&&p[3].matches("176(5[2-9]|[6-9][0-9])")&&p[4].matches("Windows|Mac")&&p[5].matches("[01]"))
-                    found.put(p[2],new Device(ip+":"+p[3],p[2],p[4],p[5].equals("1")));
-            }
+        boolean phone(){return "Android".equals(platform);}
+        String key(){return fp+"@"+address+"@"+platform;}
+        String label(){return NearbyWire.label(platform,fp,name);}
+        String ip(){return address.substring(0,address.indexOf(':'));}
+        Target localTarget()throws Notice{
+            String[] p=address.split(":",-1);
+            require(nearby&&p.length==2&&local(p[0])&&NearbyWire.PORT.matcher(p[1]).matches()&&
+                NearbyWire.FP.matcher(fp).matches(),"请刷新附近的设备后重试");
+            return new Target(address,fp,"",false);
         }
-        return new ArrayList<>(found.values());
     }
 
-    /** Trust only the QR/code pin and the selected IP, including all later requests. */
+    /** Trust only the QR, code or discovered pin and the selected IP, including all later requests. */
     static final class Pin implements X509TrustManager{
         volatile String match;
         final String ip;
@@ -146,7 +120,7 @@ final class Lan {
             match=fp;
         }
     }
-    final String address,base;
+    final String address,base,userAgent;
     final OkHttpClient client;
     private final OkHttpClient reader;
     final Pin pin;
@@ -155,8 +129,14 @@ final class Lan {
     volatile boolean closed;
     volatile WebSocket sync;
     volatile ReturnChannel reverse;
-    Lan(Target t)throws Exception{
+    volatile String nearbyName;
+    volatile PhoneShare phoneShare;
+    volatile Runnable onClose;
+    boolean phone(){return info!=null&&info.optBoolean("phone");}
+    boolean nearby(){return info!=null&&info.optBoolean("nearbyLink");}
+    Lan(Target t,String version)throws Exception{
         address=t.address; base="https://"+address;pin=new Pin(t);
+        userAgent="LanPad-Android/"+(version.matches("[0-9A-Za-z.+_-]+")?version:"unknown");
         SSLContext context=SSLContext.getInstance("TLS");
         context.init(null,new TrustManager[]{pin},null);
         client=new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).sslSocketFactory(context.getSocketFactory(),pin)
@@ -173,16 +153,24 @@ final class Lan {
     }
     Request.Builder request(String route)throws Notice{
         require(!closed&&route.startsWith("/")&&!route.startsWith("//"),"连接已断开");
-        Request.Builder r=new Request.Builder().url(base+route).header("Origin",base).header("X-LanPad","1").header("Accept-Encoding","identity").header("User-Agent","LanPad-Android/5.5.0");
+        Request.Builder r=new Request.Builder().url(base+route).header("Origin",base).header("X-LanPad","1").header("Accept-Encoding","identity").header("User-Agent",userAgent);
         if(!cookie.isEmpty())r.header("Cookie",cookie);
         return r;
     }
+    // Display exactly the requester name the desktop receives. It helps the
+    // owner identify a pending request and is never used as a credential.
+    static String requestName(){
+        String value="Android · "+Build.MODEL;
+        return value.substring(0,Math.min(value.length(),40));
+    }
     void login(Target t)throws Exception{
-        Request.Builder r=request("/login").post(EMPTY).header("X-Device",Uri.encode("Android · "+Build.MODEL));
+        Request.Builder r=request("/login").post(EMPTY).header("X-Device",Uri.encode(requestName()));
         if(t.auto)r.header("X-Pin",t.pass);else r.header("X-Secret",Uri.encode(java.text.Normalizer.normalize(t.pass,java.text.Normalizer.Form.NFC)));
         try(Response res=client.newBuilder().readTimeout(100,TimeUnit.SECONDS).build().newCall(r.build()).execute()){
             String body=small(res,1024*1024);
             if(!res.isSuccessful()){
+                if(res.code()==423||body.contains("共享已锁定"))throw new Notice("电脑已暂停共享。请在电脑设置中恢复共享后重新扫码。");
+                if(body.contains("请使用同桌的加密地址"))throw new Notice("电脑还没有共享文件夹。请先在电脑上点「共享本机文件夹」。");
                 if(body.contains("主机拒绝或请求超时"))throw new Notice("电脑拒绝了请求或审批超时。请在电脑上确认后重新连接。");
                 if(body.contains("尝试过多"))throw new Notice("连接码错误次数过多，请等待 5 分钟再试。");
                 if(body.contains("已有待处理请求"))throw new Notice("这台电脑还有待处理的请求，请先完成电脑上的审批。");
@@ -194,59 +182,128 @@ final class Lan {
             require(c.matches("lp"+address.split(":")[1]+"=[a-f0-9]{48}"),"电脑尚未共享文件夹，请在电脑上开启共享");
             JSONObject j=new JSONObject(body);
             require(j.optBoolean("ok"),"电脑未开启共享");
-            cookie=c;info=j;
+            synchronized(this){
+                if(closed){logout(c);throw new Notice("连接已取消");}
+                cookie=c;info=j;
+            }
+        }
+    }
+    interface Comparison {void show(String mark);}
+    void joinNearby(Device target,String self,int port,String alias,String ticket,boolean confirming,Comparison show)throws Exception{
+        require(nearbyName!=null&&!nearbyName.isEmpty()&&target.fp.equals(pin.match)&&NearbyWire.FP.matcher(self).matches(),"设备信息已变化，请刷新后重试");
+        Request.Builder r=request(confirming?"/nearby-confirm":"/nearby-request").post(EMPTY)
+            .header("X-Nearby-Host",target.fp).header("X-Nearby-Device","Android "+self)
+            .header("X-Nearby-Alias",Uri.encode(alias));
+        if(!ticket.isEmpty())r.header("X-Nearby-Return",ticket);
+        if(!confirming&&target.phone())r.header("X-Nearby-Port",String.valueOf(port));
+        OkHttpClient.Builder wait=client.newBuilder().readTimeout(confirming?12:105,TimeUnit.SECONDS)
+            .callTimeout(confirming?18:115,TimeUnit.SECONDS).protocols(Collections.singletonList(Protocol.HTTP_1_1));
+        if(!confirming)wait.addNetworkInterceptor(chain->{
+            Connection conn=chain.connection();
+            if(conn==null||!(conn.socket() instanceof SSLSocket))throw new Notice("无法核对本次连接，请重试");
+            String mark=PhoneEndpoint.comparison((SSLSocket)conn.socket());
+            if(closed)throw new Notice("已取消连接");
+            show.show(mark);
+            return chain.proceed(chain.request());
+        });
+        try(Response res=wait.build().newCall(r.build()).execute()){
+            String body=small(res,1024*1024);
+            if(!res.isSuccessful()){
+                if(body.contains("也在连接"))throw new Notice("对方也在连接，请确认收到的申请");
+                if(body.contains("过于频繁"))throw new Notice("申请较频繁，请等一分钟再试");
+                if(body.contains("已连接")||body.contains("已经连接"))throw new Notice("这台设备已经连接");
+                if(body.contains("拒绝或请求超时"))throw new Notice("对方拒绝了申请或未及时确认");
+                if(body.contains("待处理请求"))throw new Notice("对方正在处理另一个申请，请稍后再试");
+                throw new Notice("对方暂不能接收申请，请刷新附近设备后重试");
+            }
+            String c=res.header("Set-Cookie","").split(";",2)[0];
+            require(c.matches("lp"+address.split(":")[1]+"=[a-f0-9]{48}"),"附近连接未完成，请重新申请");
+            JSONObject j=new JSONObject(body);
+            require(j.optBoolean("ok")&&!j.optBoolean("host")&&j.optBoolean("nearbyLink")&&j.optBoolean("phone")==target.phone()
+                 &&j.optJSONArray("folders")!=null,"设备信息有变，请重新申请");
+            if(target.phone()){
+                require(!j.optBoolean("docs")&&!j.optBoolean("reverse")&&target.label().equals(j.optString("device"))&&j.getJSONArray("folders").length()==0,"设备名称或共享信息已变化，请刷新后重试");
+            }
+            synchronized(this){
+                if(closed){logout(c);throw new Notice("已取消连接");}
+                cookie=c;info=j;
+            }
         }
     }
     static String small(Response r,int cap)throws Exception{
         if(r.body()==null)return "";
-        require(r.body().contentLength()<=cap,"内容太大，请在电脑端分开整理");
+        require(r.body().contentLength()<=cap,"内容太大，请对方分开整理");
         InputStream in=r.body().byteStream(); ByteArrayOutputStream out=new ByteArrayOutputStream();
         byte[] buf=new byte[8192];int n;
-        while((n=in.read(buf))!=-1){require(out.size()+n<=cap,"列表过大，请在电脑端分开整理");out.write(buf,0,n);}
+        while((n=in.read(buf))!=-1){require(out.size()+n<=cap,"列表过大，请对方分开整理");out.write(buf,0,n);}
         return out.toString("UTF-8");
     }
     static void check(Response r)throws Exception{
         if(r.isSuccessful())return;
-        if(r.code()==401||r.code()==423)throw new Notice("会话结束，请重新连接");
-        if(r.code()==403)throw new Notice("没有此操作权限，请在电脑上确认授权");
+        if(r.code()==401||r.code()==423)throw new SessionEnded();
+        if(r.code()==403)throw new Notice("没有此操作权限，请对方确认授权");
         if(r.code()==413)throw new Notice("文件超出电脑允许的大小");
         if(r.code()==412)throw new Notice("文件已变化，请重试");
         if(r.code()==400){
             String s=small(r,8192);
             try{Object v=new JSONTokener(s).nextValue();if(v instanceof String&&s.length()<170)throw new Notice((String)v);}catch(JSONException ignored){}
         }
-        throw new Notice("电脑未完成操作 ("+r.code()+")");
+        throw new Notice("对方未完成操作 ("+r.code()+")");
     }
     String call(String route,boolean post)throws Exception{
         Request.Builder b=request(route);if(post)b.post(EMPTY);
         try(Response r=newCall(b.build()).execute()){check(r);return small(r,8*1024*1024);}
     }
     JSONObject refresh()throws Exception{
-        JSONObject next=new JSONObject(call("/info",false));
-        require(next.optBoolean("ok"),"会话结束，请重新连接");info=next;return next;
+        Call ping=newCall(request("/info").build());
+        ping.timeout().timeout(12,TimeUnit.SECONDS);
+        try(Response r=ping.execute()){
+            check(r);
+            JSONObject next=new JSONObject(small(r,1024*1024));
+            if(!next.optBoolean("ok")||next.optBoolean("host")||next.optBoolean("phone")!=phone())throw new SessionEnded();
+            if(phone()){
+                JSONArray folders=next.optJSONArray("folders");
+                if(!next.optBoolean("nearbyLink")||next.optBoolean("reverse")||next.optBoolean("docs")||
+                   folders==null||folders.length()>1||!device().equals(next.optString("device")))throw new SessionEnded();
+                if(folders.length()==1){
+                    JSONObject root=folders.optJSONObject(0);
+                    if(root==null||root.optBoolean("write")||!root.optString("id").matches("[0-9a-f]{16}"))throw new SessionEnded();
+                }
+            }
+            return next;
+        }
     }
     static String path(String fid,String path){return "?fid="+Uri.encode(fid)+"&path="+Uri.encode(path);}
     static String join(String p,String name){return p.isEmpty()?name:p+"/"+name;}
     JSONArray list(String fid,String path)throws Exception{return new JSONArray(call("/list"+path(fid,path),false));}
     String device(){return info==null?"电脑":info.optString("device","电脑");}
-    boolean writable(String fid){
+    boolean writable(String fid){return permitted(fid,true);}
+    boolean permitted(String fid,boolean writing){
+        if(writing&&phone())return false;
         JSONArray roots=info==null?null:info.optJSONArray("folders");
-        if(roots!=null)for(int i=0;i<roots.length();i++){JSONObject f=roots.optJSONObject(i);if(f!=null&&f.optString("id").equals(fid))return f.optBoolean("write");}
+        if(roots!=null)for(int i=0;i<roots.length();i++){JSONObject f=roots.optJSONObject(i);if(f!=null&&f.optString("id").equals(fid))return !writing||f.optBoolean("write");}
         return false;
     }
-    void close(){
+    synchronized void close(){
         if(closed)return;
         closed=true;
-        if(sync!=null)sync.cancel();
-        if(reverse!=null)reverse.stop();
+        Runnable released=onClose;onClose=null;
+        if(released!=null)released.run();
+        if(phoneShare!=null)phoneShare.close();
+        WebSocket socket=sync;
+        ReturnChannel back=reverse;
+        if(socket!=null)socket.cancel();
+        if(back!=null)back.stop();
         client.dispatcher().cancelAll();
-        if(!cookie.isEmpty()){
-            final String c=cookie;cookie="";
-            new Thread(()->{
-                try(Response ignored=client.newBuilder().callTimeout(4,TimeUnit.SECONDS).build().newCall(
-                    new Request.Builder().url(base+"/logout").header("Origin",base).header("X-LanPad","1").header("Cookie",c).post(EMPTY).build()).execute()){}
-                catch(Exception ignored){}finally{client.connectionPool().evictAll();}
-            },"LanPad logout").start();
-        }else client.connectionPool().evictAll();
+        String c=cookie;cookie="";
+        if(!c.isEmpty())logout(c);
+        else client.connectionPool().evictAll();
+    }
+    private void logout(String c){
+        new Thread(()->{
+            try(Response ignored=client.newBuilder().callTimeout(4,TimeUnit.SECONDS).build().newCall(
+                new Request.Builder().url(base+"/logout").header("Origin",base).header("X-LanPad","1").header("Cookie",c).post(EMPTY).build()).execute()){}
+            catch(Exception ignored){}finally{client.connectionPool().evictAll();}
+        },"LanPad logout").start();
     }
 }

@@ -5,6 +5,7 @@ import Quill from 'quill'
 import gridStyle from './grid.skin'
 const BlockEmbed=Quill.import('blots/block/embed')
 const Block=Quill.import('blots/block')
+const Delta=Quill.import('delta')
 const make=(tag,cls='',text)=>{const n=document.createElement(tag);n.className=cls;if(text!=null)n.textContent=text;return n}
 const add=(root,tag,cls,text)=>{const n=make(tag,cls,text);root.appendChild(n);return n}
 const btn=(root,label,title,run)=>{
@@ -16,6 +17,7 @@ const key=()=>Array.from(crypto.getRandomValues(new Uint32Array(3)),n=>n.toStrin
 const valid=id=>typeof id==='string'&&/^[a-z0-9-]{3,38}$/.test(id)
 const cap=(v,low,high)=>Math.max(low,Math.min(high,Math.trunc(Number(v))||0))
 const MAX_R=120,MAX_C=24
+const MAX_TEXT=8192
 const tones=['mint','blue','amber','red']
 class TableBlock extends BlockEmbed{
  static create(id){const n=super.create();n.dataset.grid=valid(id)?id:'';n.contentEditable='false';return n}
@@ -54,7 +56,7 @@ function readCells(data){
    row.push(value);value=''
    if(ch==='\n'){matrix.push(row);row=[]}
   }else value+=ch
-  if(row.length>MAX_C||matrix.length>MAX_R||value.length>8192)return null
+  if(row.length>MAX_C||matrix.length>MAX_R||value.length>MAX_TEXT)return null
  }
  if(quoted)return null
  row.push(value);matrix.push(row)
@@ -111,13 +113,20 @@ function mount(host,model,ed,stamp){
  const after=add(shell,'div','after')
  const cols=model.get('cols'),rows=model.get('rows'),cells=model.get('cells'),style=model.get('style')
  const doc=model.doc,token={},undo=new Y.UndoManager(model,{trackedOrigins:new Set([token]),captureTimeout:750})
- let y=0,x=0,ys=[],xs=[],inputs=[],alive=true,shape='',queued=false,pending=null,lastKey='',pressed=false,activeId=null
+ let y=0,x=0,ys=[],xs=[],inputs=[],alive=true,shape='',queued=false,pending=null,lastKey='',activeId=null
+ const fields=new Map(),changedCells=new Set(),mergeTargets=new Set()
+ let fullPaint=true,composing=null
  let cleanTimer,stopDrag=null
  const id=(r=y,c=x)=>ys[r]+'/'+xs[c],editable=()=>ed.isEnabled()&&alive
- const transact=fn=>{if(!editable())return;doc.transact(fn,token);stamp?.()}
- const act=fn=>{undo.stopCapturing();transact(fn);undo.stopCapturing();more.hidden=true}
+ // Include the modification timestamp in the same wire update as the edit.
+ const transact=fn=>{if(!editable())return;doc.transact(()=>{fn();stamp?.()},token)}
+ const showMore=visible=>{
+  more.hidden=!visible;extra.classList.toggle('pressed',visible)
+  extra.setAttribute('aria-expanded',String(visible))
+ }
+ const act=fn=>{undo.stopCapturing();transact(fn);undo.stopCapturing();showMore(false)}
  const text=idx=>{const v=cells.get(idx);return v instanceof Y.Text?v:null}
- function write(idx,value){let v=text(idx);if(!v){v=new Y.Text();cells.set(idx,v)}writeText(v,value.slice(0,8192))}
+ function write(idx,value){let v=text(idx);if(!v){v=new Y.Text();cells.set(idx,v)}writeText(v,value)}
  function change(dir,before){
   const list=dir?cols:rows,at=dir?x:y
   if(list.length>=(dir?MAX_C:MAX_R)){hint('已达到行列上限');return}
@@ -131,7 +140,7 @@ function mount(host,model,ed,stamp){
  function ask(msg,fn){
   const q=make('div','question')
   add(q,'span','',msg);btn(q,'取消','取消',()=>q.remove());btn(q,'确定','确定',()=>{q.remove();fn()})
-  shell.querySelector('.question')?.remove();bar.after(q);more.hidden=true
+  shell.querySelector('.question')?.remove();bar.after(q);showMore(false)
  }
  function del(dir){
   const list=dir?cols:rows
@@ -144,16 +153,20 @@ function mount(host,model,ed,stamp){
  }
  const keyOf=(k,r=y,c=x)=>k+':'+id(r,c)
  function setStyle(k,v){act(()=>style.set(keyOf(k),v))}
- const plusRow=btn(bar,'＋ 行','在下方插入行',()=>change(false,false))
+ btn(bar,'＋ 行','在下方插入行',()=>change(false,false))
  btn(bar,'＋ 列','在右侧插入列',()=>change(true,false))
  const header=btn(bar,'标题行','切换标题行',()=>act(()=>model.set('head',!model.get('head'))))
- const extra=btn(bar,'更多 ▾','更多表格操作',()=>{more.hidden=!more.hidden;extra.classList.toggle('pressed',!more.hidden)})
- btn(bar,'↶','撤销表格操作',()=>{if(editable()){undo.undo();stamp?.()}})
- btn(bar,'↷','重做表格操作',()=>{if(editable()){undo.redo();stamp?.()}})
+ const extra=btn(bar,'更多 ▾','更多表格操作',()=>showMore(more.hidden))
+ showMore(false)
+ const back=btn(bar,'↶','撤销表格操作',()=>{if(editable()){undo.undo();stamp?.()}})
+ const forward=btn(bar,'↷','重做表格操作',()=>{if(editable()){undo.redo();stamp?.()}})
+ function historyState(){back.disabled=!undo.canUndo();forward.disabled=!undo.canRedo()}
+ historyState()
+ undo.on('stack-item-added',historyState);undo.on('stack-item-popped',historyState)
  const row1=add(more,'div','actions')
  btn(row1,'上方加行','在上方插入行',()=>change(false,true))
  btn(row1,'左侧加列','在左侧插入列',()=>change(true,true))
- btn(row1,'标题列','切换标题列',()=>act(()=>model.set('lead',!model.get('lead'))))
+ const lead=btn(row1,'标题列','切换标题列',()=>act(()=>model.set('lead',!model.get('lead'))))
  btn(row1,'列宽 −','缩小当前列',()=>sizeColumn(-28));btn(row1,'列宽 ＋','放大当前列',()=>sizeColumn(28))
  btn(row1,'均分列宽','均分列宽',()=>act(()=>xs.forEach(c=>style.delete('w:'+c))))
  const small=window.matchMedia('(max-width:640px)')
@@ -168,7 +181,7 @@ function mount(host,model,ed,stamp){
   if(!editable())return
   const block=Quill.find(host)
   if(!block)return
-  more.hidden=true;extra.classList.remove('pressed')
+  showMore(false)
   const at=ed.getIndex(block)+(below?1:0)
   ed.history.cutoff();ed.insertText(at,'\n','user');ed.history.cutoff()
   ed.focus();ed.setSelection(at,0,'user');ed.scrollSelectionIntoView()
@@ -176,11 +189,13 @@ function mount(host,model,ed,stamp){
  const row3=add(more,'div','actions')
  btn(row3,'表前加段落','在表格前插入段落',()=>paragraph(false))
  btn(row3,'表后加段落','在表格后插入段落',()=>paragraph(true))
- btn(row3,'复制表格','复制表格内容',async()=>{
+ async function copyTable(){
   const data=ys.map((_,r)=>xs.map((_,c)=>clipValue(text(id(r,c))?.toString()||'')).join('\t')).join('\n')
   const ok=await copyGrid(data)
-  if(alive){more.hidden=true;extra.classList.remove('pressed');hint(ok?'已复制，可粘贴到电子表格':'系统未允许复制，请检查剪贴板权限')}
- })
+  if(alive){showMore(false);hint(ok?'已复制，可粘贴到电子表格':'系统未允许复制，请检查剪贴板权限')}
+ }
+ btn(row3,'复制表格','复制表格内容',copyTable)
+ btn(shell,'复制表格','复制只读表格内容',copyTable).className='copy-read'
  btn(row3,'向右合并','向右合并',()=>merge(false))
  btn(row3,'向下合并','向下合并',()=>merge(true))
  btn(row3,'拆分','拆分单元格',()=>act(()=>style.delete(keyOf('merge'))))
@@ -192,12 +207,14 @@ function mount(host,model,ed,stamp){
  })).className='warn'
  const layout=()=>{
   const used=new Set(),merges=new Map()
+  mergeTargets.clear()
   for(let r=0;r<ys.length;r++)for(let c=0;c<xs.length;c++){
    const m=style.get(keyOf('merge',r,c))
    if(!m||!Array.isArray(m.r)||!Array.isArray(m.c))continue
    const rs=m.r.length,cs=m.c.length
    if(!rs||!cs||rs>ys.length||cs>xs.length||m.r.some((v,i)=>v!==ys[r+i])||m.c.some((v,i)=>v!==xs[c+i]))continue
    const keys=[];for(const i of m.r)for(const j of m.c)keys.push(i+'/'+j)
+   for(const k of keys.slice(1))mergeTargets.add(k)
    if(keys.some(z=>used.has(z)))continue
    if(keys.slice(1).some(k=>text(k)?.length))continue
    merges.set(id(r,c),[rs,cs]);keys.forEach(z=>used.add(z))
@@ -214,18 +231,30 @@ function mount(host,model,ed,stamp){
   }
   act(()=>style.set(keyOf('merge'),{r:ys.slice(y,y+height),c:xs.slice(x,x+width)}))
  }
- function resize(input){
-  input.style.height='auto'
-  input.style.height=Math.max(42,input.scrollHeight+1)+'px'
+ function resizeCells(list){
+  if(!list.length)return
+  // Batch writes, then measurements. Empty cells use the CSS minimum.
+  const filled=[]
+  for(const input of list){
+   input.style.height='auto'
+   if(input.value)filled.push(input)
+  }
+  const sizes=filled.map(input=>Math.max(42,input.scrollHeight+1))
+  filled.forEach((input,i)=>{input.style.height=sizes[i]+'px'})
+ }
+ function pressed(button,value){
+  button.classList.toggle('pressed',!!value)
+  button.setAttribute('aria-pressed',String(!!value))
  }
  function choose(r,c,focus=false){
   const field=inputs[r]?.[c]
   if(!field)return
   const idx=id(r,c)
-  if(idx!==lastKey){undo.stopCapturing();more.hidden=true;lastKey=idx}
+  if(idx!==lastKey){undo.stopCapturing();showMore(false);lastKey=idx}
   table.querySelector('.chosen')?.classList.remove('chosen')
   field.parentNode.classList.add('chosen')
   y=r;x=c;activeId=idx;location.textContent=String.fromCharCode(65+c)+(r+1)
+  pressed(bold,style.get(keyOf('bold')))
   if(focus&&editable()){field.focus();field.setSelectionRange(field.value.length,field.value.length)}
  }
  function navigate(step){
@@ -233,7 +262,7 @@ function mount(host,model,ed,stamp){
    const r=Math.floor(n/xs.length),c=n%xs.length
    if(inputs[r]?.[c])return choose(r,c,true)
   }
-  if(step>0){x=0;change(false,false)}
+  if(step>0){if(rows.length>=MAX_R)return hint('已达到行数上限');x=0;change(false,false)}
  }
  function beginDrag(e,c,th){
   if(!editable())return
@@ -255,16 +284,23 @@ function mount(host,model,ed,stamp){
   const h=matrix.length,w=Math.max(...matrix.map(row=>row.length))
   if(style.size&&layout().merges.size)return hint('请先拆分合并的单元格，再粘贴多列')
   act(()=>{
+   const oldRows=rows.length,oldCols=cols.length
    while(rows.length<r+h)rows.push([key()])
    while(cols.length<c+w)cols.push([key()])
    const ry=rows.toArray(),cx=cols.toArray()
+   // A paste can extend the grid without writing every new intersection.
+   // Give each new cell an identity now so two clients can't race to create it.
+   for(let i=0;i<ry.length;i++){
+    for(let j=i<oldRows?oldCols:0;j<cx.length;j++)cells.set(ry[i]+'/'+cx[j],new Y.Text())
+   }
    matrix.forEach((row,i)=>row.forEach((v,j)=>write(ry[r+i]+'/'+cx[c+j],v)))
    pending=[r,c]
   })
+  queuePaint()
  }
 
  function initInput(input,r,c,idx){
-  input.rows=1;input.maxLength=8192;input.spellcheck=false;input.setAttribute('aria-label','单元格 '+String.fromCharCode(65+c)+(r+1))
+  input.rows=1;input.maxLength=MAX_TEXT;input.spellcheck=false;input.setAttribute('aria-label','单元格 '+String.fromCharCode(65+c)+(r+1))
   input.onfocus=()=>choose(r,c)
   input.onpaste=e=>paste(e,r,c)
   input.onkeydown=e=>{
@@ -278,14 +314,39 @@ function mount(host,model,ed,stamp){
     let row=r+1;while(row<ys.length&&!inputs[row]?.[c])row++
     if(row<ys.length)choose(row,c,true);else if(r===ys.length-1)change(false,false)
    }
-   if(e.key==='Escape'){more.hidden=true;input.blur()}
+   if(e.key==='Escape'){showMore(false);input.blur()}
   }
   const edit=()=>{
    if(!editable()||input.composing)return
-   transact(()=>write(idx,input.value));resize(input)
+   const current=text(idx)?.toString()||''
+   if(current===input.value)return
+   // A concurrent merge may exceed the input limit. Never silently truncate it.
+   if(input.value.length>MAX_TEXT&&input.value.length>=current.length){
+    input.value=current;hint('单元格最多输入 8192 个字符');return
+   }
+   transact(()=>write(idx,input.value))
   }
-  input.addEventListener('compositionstart',()=>{input.composing=true})
-  input.addEventListener('compositionend',()=>{input.composing=false;edit()})
+  input.addEventListener('compositionstart',()=>{
+   input.composing=true
+   composing={idx,before:input.value}
+  })
+  input.addEventListener('compositionend',()=>{
+   const ime=composing;composing=null;input.composing=false
+   if(!editable()||ime?.idx!==idx)return
+   const cell=text(idx),current=cell?.toString()||''
+   if(!rows.toArray().includes(ys[r])||!cols.toArray().includes(xs[c])){
+    hint('该行或列已被协作者移除')
+   }else if(cell&&current!==ime.before){
+    // Rebase the IME's local change over remote edits instead of replacing them.
+    const previous=new Delta().insert(ime.before)
+    const local=previous.diff(new Delta().insert(input.value))
+    const remote=previous.diff(new Delta().insert(current))
+    const caret=local.transform(remote).transformPosition(input.selectionStart)
+    transact(()=>cell.applyDelta(remote.transform(local,true).ops))
+    input.value=cell.toString();input.setSelectionRange(caret,caret)
+   }else edit()
+   if(fullPaint)queuePaint()
+  })
   input.oninput=edit
  }
  function styleCell(td,r,c){
@@ -295,16 +356,40 @@ function mount(host,model,ed,stamp){
   td.style.fontWeight=bold||style.get(keyOf('bold',r,c))?'650':'400'
   td.style.textAlign=alignments[cap(style.get(keyOf('align',r,c)),0,2)]
  }
+ function updateCell(idx,input,focus,resized,initial=false){
+  if(!input||input.composing)return
+  const value=text(idx)?.toString()||''
+  if(input.value!==value){
+   // Preserve the actual selection when another user adds content after it.
+   if(input===focus){
+    const delta=new Delta().insert(input.value).diff(new Delta().insert(value))
+    const begin=delta.transformPosition(input.selectionStart,true)
+    const end=delta.transformPosition(input.selectionEnd,true)
+    input.value=value
+    input.setSelectionRange(begin,end)
+   }else input.value=value
+   resized.push(input)
+  }else if(!initial&&changedCells.has(idx))resized.push(input)
+ }
  function paint(){
   queued=false;if(!alive)return
-  const focus=root.activeElement
+  const focus=root.activeElement,resized=[]
+  if(fullPaint&&composing&&editable())return
+  if(!fullPaint){
+   for(const idx of changedCells)updateCell(idx,fields.get(idx),focus,resized)
+   changedCells.clear()
+   resizeCells(resized)
+   if(pending){const a=pending;pending=null;choose(...a,true)}
+   return
+  }
+  fullPaint=false
   ys=visible(model,'rows',MAX_R);xs=visible(model,'cols',MAX_C)
   const {merges,used}=layout()
   const signature=JSON.stringify([ys,xs,Array.from(merges),xs.map(width)])
   const changed=signature!==shape
-  const prev=activeId,anchor=focus?.selectionStart
+  const prev=activeId,anchor=focus?.selectionStart,end=focus?.selectionEnd
   if(changed){
-   shape=signature;table.textContent='';inputs=[]
+   shape=signature;table.textContent='';inputs=[];fields.clear()
    const cg=add(table,'colgroup')
    let total=0
    xs.forEach(c=>{const w=width(c);total+=w;add(cg,'col').style.width=w+'px'})
@@ -316,6 +401,7 @@ function mount(host,model,ed,stamp){
      if(used.has(idx)&&!m)continue
      const td=row.insertCell();if(m){td.rowSpan=m[0];td.colSpan=m[1]}
      const input=add(td,'textarea','value');inputs[r][c]=input;initInput(input,r,c,idx)
+     fields.set(idx,input)
      td.onmousedown=e=>{if(e.target===td){e.preventDefault();choose(r,c,true)}}
      if(r===0){
       const handle=add(td,'span','handle')
@@ -325,40 +411,54 @@ function mount(host,model,ed,stamp){
    }
   }
   table.classList.toggle('freeze',!!model.get('head'))
-  header.classList.toggle('pressed',!!model.get('head'))
-  extra.classList.toggle('pressed',!more.hidden)
+  pressed(header,model.get('head'));pressed(lead,model.get('lead'))
+  pressed(bold,style.get(keyOf('bold')))
   shell.classList.toggle('read',!ed.isEnabled())
-  const resized=[]
   for(let r=0;r<ys.length;r++)for(let c=0;c<xs.length;c++){
    const input=inputs[r]?.[c];if(!input)continue
-   const value=text(id(r,c))?.toString()||''
    input.readOnly=!ed.isEnabled()
    styleCell(input.parentNode,r,c)
-   if(input.value!==value&&!input.composing){
-    const begin=input.selectionStart,end=input.selectionEnd,offset=value.length-input.value.length
-    input.value=value
-    if(input===focus)input.setSelectionRange(Math.max(0,begin+offset),Math.max(0,end+offset))
-    resized.push(input)
-   }
+   updateCell(id(r,c),input,focus,resized,changed)
   }
-  if(resized.length){
-   resized.forEach(n=>n.style.height='auto')
-   const sizes=resized.map(n=>Math.max(42,n.scrollHeight+1))
-   resized.forEach((n,i)=>n.style.height=sizes[i]+'px')
-  }
+  changedCells.clear()
+  resizeCells(resized)
   if(pending){const a=pending;pending=null;choose(...a,true)}
   else if(changed&&xs.length&&ys.length){
    const [rr,cc]=(prev||'').split('/')
    const r=ys.includes(rr)?ys.indexOf(rr):Math.min(y,ys.length-1),c=xs.includes(cc)?xs.indexOf(cc):Math.min(x,xs.length-1)
    const active=focus?.tagName==='TEXTAREA'
    if(inputs[r]?.[c])choose(r,c,active);else choose(0,0,false)
-   if(active&&anchor!=null)root.activeElement?.setSelectionRange?.(anchor,anchor)
+   if(active&&anchor!=null)root.activeElement?.setSelectionRange?.(anchor,end)
   }
  }
- function schedule(){if(!queued){queued=true;queueMicrotask(paint)}}
+ function queuePaint(){if(!queued){queued=true;queueMicrotask(paint)}}
+ function schedule(){fullPaint=true;queuePaint()}
+ // Most transactions are keystrokes. Observe their paths synchronously and
+ // update only affected cells. Merges must be reconsidered when a previously
+ // empty covered cell is edited remotely.
+ function modelChanged(events){
+  function affected(idx){
+   if(mergeTargets.has(idx))fullPaint=true
+   changedCells.add(idx)
+  }
+  for(const event of events){
+   if(event.target===cells){for(const idx of event.keysChanged)affected(idx)}
+   else if(event.target instanceof Y.Text&&event.path[0]==='cells')affected(event.path[1])
+   else fullPaint=true
+  }
+  queuePaint()
+ }
  for(const ev of ['click','keydown','keyup','beforeinput','compositionstart','compositionend','input','paste','copy','cut','dragstart','drop','mousedown','pointerdown','touchstart'])shell.addEventListener(ev,e=>e.stopPropagation())
  small.addListener(schedule)
- model.observeDeep(schedule)
+ model.observeDeep(modelChanged)
+ let lastWidth=0
+ const observer=typeof ResizeObserver!=='function'?null:new ResizeObserver(entries=>{
+  const width=entries[0]?.contentRect.width
+  if(!alive||!width||lastWidth===width)return
+  if(lastWidth)resizeCells(Array.from(fields.values()).filter(input=>input.value&&!input.composing))
+  lastWidth=width
+ })
+ observer?.observe(table)
  host._tableHTML=()=>{
   const html=table.cloneNode(true)
   const values=table.querySelectorAll('textarea')
@@ -368,8 +468,8 @@ function mount(host,model,ed,stamp){
   return html.outerHTML
  }
  paint()
- return {refresh:schedule,focus:()=>choose(0,0,true),dispose:()=>{
-  alive=false;small.removeListener(schedule);stopDrag?.();clearTimeout(cleanTimer);model.unobserveDeep(schedule);undo.destroy();delete host._tableHTML
+ return {refresh:()=>{if(shell.classList.contains('read')===ed.isEnabled())schedule()},focus:()=>choose(0,0,true),dispose:()=>{
+  alive=false;observer?.disconnect();small.removeListener(schedule);stopDrag?.();clearTimeout(cleanTimer);model.unobserveDeep(modelChanged);undo.destroy();delete host._tableHTML
  }}
 }
 export function mountTables(ed,doc,stamp){
@@ -429,39 +529,85 @@ export function mountTables(ed,doc,stamp){
  return {insert,picker,refresh:update,destroy(){alive=false;ed.root.removeEventListener('paste',pasteGrid,true);cancelPicker?.();watch.disconnect();tables.unobserve(update);for(const view of nodes.values())view.dispose();nodes.clear()}}
 }
 function tablePicker(done){
+ const previous=document.activeElement
  const cover=add(document.body,'div','lp-pick-cover'),card=add(cover,'div','lp-pick-card')
- card.setAttribute('role','dialog');card.setAttribute('aria-label','插入表格')
+ card.setAttribute('role','dialog');card.setAttribute('aria-label','插入表格');card.setAttribute('aria-modal','true')
+ card.tabIndex=-1
  const header=add(card,'div','lp-pick-title')
  add(header,'strong','','插入表格')
  const hint=add(header,'span','','3 行 × 3 列')
  const grid=add(card,'div','lp-pick-grid'),sizes=add(card,'div','lp-pick-sizes')
- let rows=3,cols=3
+ let rows=3,cols=3,closed=false
  const field=(label,max)=>{
   const row=add(sizes,'label','',label),input=add(row,'input')
   input.type='number';input.min='1';input.max=String(max);input.value='3';input.setAttribute('aria-label',label)
   return input
  }
  const r=field('行数',MAX_R),c=field('列数',MAX_C)
+ function preview(a,b){
+  hint.textContent=a+' 行 × '+b+' 列'
+  Array.from(grid.children).forEach((n,i)=>n.classList.toggle('picked',i%8<b&&Math.floor(i/8)<a))
+ }
  function set(a,b,sync=true){
   rows=cap(a,1,MAX_R);cols=cap(b,1,MAX_C)
   if(sync){r.value=rows;c.value=cols}
-  hint.textContent=rows+' 行 × '+cols+' 列'
-  Array.from(grid.children).forEach((n,i)=>n.classList.toggle('picked',i%8<cols&&Math.floor(i/8)<rows))
+  preview(rows,cols)
+  const position=(Math.min(6,rows)-1)*8+Math.min(8,cols)-1
+  Array.from(grid.children).forEach((n,i)=>{
+   n.tabIndex=i===position?0:-1
+   n.setAttribute('aria-pressed',String(i===position&&rows<=6&&cols<=8))
+  })
  }
- r.oninput=c.oninput=()=>set(r.value,c.value,false)
+ function validSize(){
+  return r.value!==''&&c.value!==''&&r.validity.valid&&c.validity.valid
+ }
+ r.oninput=c.oninput=()=>{
+  if(validSize())set(r.value,c.value,false)
+  else hint.textContent='1–'+MAX_R+' 行，1–'+MAX_C+' 列'
+ }
  const option=add(card,'label','lp-pick-head'),box=add(option,'input');box.type='checkbox';box.checked=true
  add(option,'span','','首行设为标题行')
- const cancel=()=>{document.removeEventListener('keydown',onKey,true);cover.remove()}
- const apply=()=>{cancel();done(rows,cols,box.checked)}
- function onKey(e){if(e.key==='Escape'){cancel();e.preventDefault()}else if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();apply()}}
+ const cancel=()=>{
+  if(closed)return
+  closed=true;document.removeEventListener('keydown',onKey,true);cover.remove()
+  if(previous?.isConnected)previous.focus({preventScroll:true})
+ }
+ const apply=()=>{
+  if(!validSize()){
+   hint.textContent='1–'+MAX_R+' 行，1–'+MAX_C+' 列'
+   const invalid=!r.value||!r.validity.valid?r:c
+   invalid.focus();invalid.select();return
+  }
+  set(r.value,c.value);cancel();done(rows,cols,box.checked)
+ }
+ function onKey(e){
+  if(e.isComposing)return
+  const focusable=Array.from(card.querySelectorAll('button:not([tabindex="-1"]),input'))
+  if(e.key==='Escape'){cancel();e.preventDefault();e.stopPropagation()}
+  else if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();apply()}
+  else if(e.key==='Tab'){
+   const index=focusable.indexOf(document.activeElement)
+   if(index===-1||(!e.shiftKey&&index===focusable.length-1)||(e.shiftKey&&index===0)){
+    e.preventDefault();focusable[e.shiftKey?focusable.length-1:0].focus()
+   }
+  }else if(grid.contains(e.target)&&['ArrowDown','ArrowUp','ArrowRight','ArrowLeft'].includes(e.key)){
+   e.preventDefault()
+   const i=Array.from(grid.children).indexOf(e.target)
+   set(cap(Math.floor(i/8)+1+(e.key==='ArrowDown')-(e.key==='ArrowUp'),1,6),
+       cap(i%8+1+(e.key==='ArrowRight')-(e.key==='ArrowLeft'),1,8))
+   grid.children[(rows-1)*8+cols-1].focus()
+  }
+ }
  document.addEventListener('keydown',onKey,true)
  for(let i=0;i<48;i++){
   const a=Math.floor(i/8)+1,b=i%8+1,cell=btn(grid,'',a+' 行 '+b+' 列',()=>set(a,b))
-  cell.onpointerenter=e=>{if(e.pointerType==='mouse')set(a,b)}
+  cell.onpointerenter=e=>{if(e.pointerType==='mouse')preview(a,b)}
  }
+ grid.onpointerleave=()=>r.oninput()
  set(3,3)
  const controls=add(card,'div','lp-pick-controls')
  btn(controls,'取消','取消',cancel);btn(controls,'插入表格','插入表格',apply).className='lp-primary'
  cover.onclick=e=>{if(e.target===cover)cancel()}
+ card.focus({preventScroll:true})
  return cancel
 }

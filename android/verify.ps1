@@ -3,7 +3,10 @@ param(
     [string]$Sdk=$env:ANDROID_HOME,
     [string]$Jdk=$env:JAVA_HOME,
     [string]$BuildTools="36.0.0",
-    [string]$ExpectedSigner=""
+    [string]$ExpectedSigner="",
+    [switch]$Preview,
+    [switch]$ReaderProbe,
+    [int]$Code=0
 )
 $ErrorActionPreference='Stop'
 if(!$Sdk){$Sdk="$env:LOCALAPPDATA\Android\Sdk"}
@@ -13,7 +16,12 @@ $Apk=(Resolve-Path -LiteralPath $Apk).Path
 $meta=& "$bt\aapt.exe" dump badging $Apk
 if($LASTEXITCODE){throw 'Cannot parse APK'}
 $summary=$meta -join [Environment]::NewLine
-foreach($pattern in @("package: name='cn.lanpad.mobile'","sdkVersion:'26'","targetSdkVersion:'37'","launchable-activity: name='cn.lanpad.mobile.MainActivity'")){
+if($ReaderProbe -and !$Preview){throw 'ReaderProbe requires -Preview'}
+$pkg=if($ReaderProbe){'cn.lanpad.mobile.preview.reader'}elseif($Preview){'cn.lanpad.mobile.preview'}else{'cn.lanpad.mobile'}
+$manifest=[xml](Get-Content -LiteralPath "$PSScriptRoot/app/AndroidManifest.xml" -Raw)
+$versionName=$manifest.manifest.versionName
+$versionCode=if($Code -gt 0){$Code}else{$manifest.manifest.versionCode}
+foreach($pattern in @("package: name='$pkg'","versionName='$versionName'","versionCode='$versionCode'","sdkVersion:'26'","targetSdkVersion:'37'","launchable-activity: name='cn.lanpad.mobile.MainActivity'")){
     if(!$summary.Contains($pattern)){throw "Unexpected manifest: $pattern"}
 }
 if($summary -match "application-debuggable|native-code:|split='"){throw 'Debug, ABI-specific or split package detected'}

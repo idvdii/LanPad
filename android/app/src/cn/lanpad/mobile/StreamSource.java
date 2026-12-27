@@ -35,21 +35,13 @@ final class StreamSource extends MediaDataSource {
         active=link.newCall(builder.build());check();
         try(Response r=active.execute()){
             if(r.code()!=206||r.body()==null)throw new IOException("Range unavailable");
-            final String range=r.header("Content-Range","");
-            int sep=range.lastIndexOf('/');
-            if(sep<=0)throw new IOException("Missing range");
-            long size;
-            try{size=Long.parseLong(range.substring(sep+1));}catch(NumberFormatException e){throw new IOException("Invalid size");}
-            if(size<=0||start>=size||(length>=0&&size!=length))throw new IOException("Changed media");
-            length=size;end=Math.min(end,size-1);
-            if(!range.equals("bytes "+start+"-"+end+"/"+size))throw new IOException("Unexpected range");
+            ByteRange range=ByteRange.verify(r.header("Content-Range"),start,end,length,r.body().contentLength());
             String tag=r.header("ETag");
-            if(version!=null&&!version.equals(tag))throw new IOException("Changed media");
-            version=tag;
-            int need=(int)(end-start+1);
-            if(r.body().contentLength()!=need)throw new IOException("Incorrect length");
+            if(tag==null||tag.isEmpty()||version!=null&&!version.equals(tag))throw new IOException("Changed media");
+            int need=(int)range.size();
             buf=new byte[need];new DataInputStream(r.body().byteStream()).readFully(buf);
             check();
+            version=tag;length=range.total;
             if(blocks.size()>=5)blocks.remove(blocks.keySet().iterator().next());
             blocks.put(start,buf);return buf;
         }finally{active=null;}

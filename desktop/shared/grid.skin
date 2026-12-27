@@ -7,6 +7,9 @@ button,.pos{display:inline-flex;align-items:center;justify-content:center;white-
 button{border:0;background:transparent;min-height:31px;padding:3px 10px;border-radius:6px;cursor:pointer;flex-shrink:0;touch-action:manipulation}
 button:hover,button:focus-visible{background:#e0ecf9;outline:0}
 button:active,button.pressed{background:#e0f1ec;color:#0e6858}
+button:focus-visible{outline:2px solid #12705e;outline-offset:-2px}
+button:disabled{opacity:.38;background:transparent;cursor:default}
+.tablebar button:nth-last-child(-n+2){font-size:18px;line-height:1;font-family:"Segoe UI Symbol",system-ui,sans-serif}
 .pos{color:#116454;font-family:Consolas,monospace;font-weight:600;min-width:36px;border-right:1px solid #dce3e6;margin-right:3px;padding:3px 8px 3px 3px}
 .more,.question{border:1px solid #d6e0e6;background:#fff;border-bottom:0}
 .actions+.actions{border-top:1px solid #edf1f3}.actions .warn{color:#b64136}.question span{margin-right:auto;padding:4px;font-size:14px}.question button:last-child{color:#ba3b3b}
@@ -23,14 +26,22 @@ textarea.value{color:inherit;background:transparent;display:block;text-align:inh
 .handle:hover{background:#86b4e5}
 .after:not(:empty){padding:6px 4px;font-size:13px;color:#a45614}
 .read .tablebar,.read .more,.read .handle,.read .question,[hidden]{display:none!important}
+.copy-read{display:none}.read .copy-read{display:inline-flex;color:#116454;background:#edf6f3;margin:5px 0}
 .read .chosen{box-shadow:none}.read .scroller{border-radius:8px}
 @media(max-width:640px){
  .tablebar{padding:3px 4px;gap:1px}.actions{gap:4px}
  button{padding:3px 9px;font-size:14px;min-height:40px}
- .pos{font-size:12px;min-width:30px}
+ .tablebar button{padding:3px 6px;font-size:13px;flex:1 0 auto}
+ .tablebar button:nth-last-child(-n+2){min-width:32px}
+ .pos{font-size:12px;min-width:27px;padding:3px;margin-right:0}
  button.dot{min-height:29px;width:29px}
  td{min-width:88px}
  textarea.value{font-size:16px;min-height:45px;padding:10px 7px}
  .handle{width:10px}
  .scroller{max-height:54vh}
+}
+@media(max-width:350px){
+ .tablebar{padding:3px 2px}
+ .tablebar button{padding:3px 4px}
+ .pos{min-width:25px;padding:2px}
 }

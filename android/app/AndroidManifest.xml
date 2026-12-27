@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.lanpad.mobile" android:versionCode="50500" android:versionName="5.5.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.lanpad.mobile" android:versionCode="50594" android:versionName="5.6.0-rc.4">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
+ <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
  <uses-permission android:name="android.permission.CAMERA"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-feature android:name="android.hardware.camera" android:required="false"/>
  <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
@@ -30,6 +32,7 @@
    </intent-filter>
   </activity>
   <activity android:name=".ScannerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode" android:theme="@style/Scanner"/>
+  <service android:name=".ConnectionService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
   <service android:name=".TransferService" android:exported="false" android:foregroundServiceType="dataSync"/>
  </application>
 </manifest>
