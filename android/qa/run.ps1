@@ -5,6 +5,7 @@ $src=Join-Path $PSScriptRoot '../app/src/cn/lanpad/mobile'
 $classes=Join-Path $PSScriptRoot '../build/qa/jvm'
 New-Item -ItemType Directory -Path $classes -Force | Out-Null
 $files=@("$src/FileInfo.java","$src/DirectoryIndex.java","$src/TransferState.java","$src/SyncWindow.java","$src/ByteRange.java","$src/TextPages.java","$src/NearbyWire.java","$PSScriptRoot/NearbyWireChecks.java","$PSScriptRoot/NativeChecks.java")
+$files+=@("$src/RemoteWire.java","$PSScriptRoot/RemoteWireChecks.java")
 & "$Jdk/bin/javac.exe" --release 8 -Xlint:-options -encoding UTF-8 -d $classes $files
 if($LASTEXITCODE){throw 'JVM checks did not compile.'}
 $options=@()
@@ -14,6 +15,8 @@ if($LASTEXITCODE){throw 'JVM checks failed.'}
 
 & "$Jdk/bin/java.exe" -Xmx128m -cp $classes cn.lanpad.mobile.NearbyWireChecks
 if($LASTEXITCODE){throw 'Nearby protocol checks failed.'}
+& "$Jdk/bin/java.exe" -Xmx128m -cp $classes cn.lanpad.mobile.RemoteWireChecks
+if($LASTEXITCODE){throw 'Home invitation checks failed.'}
 if($PhoneShare){
     if(!$Sdk){$Sdk="$env:LOCALAPPDATA/Android/Sdk"}
     $app=(Resolve-Path "$PSScriptRoot/../app").Path

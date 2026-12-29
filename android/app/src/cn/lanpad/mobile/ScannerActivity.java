@@ -45,7 +45,7 @@ public final class ScannerActivity extends Ui implements TextureView.SurfaceText
         surface=fill(page,new FrameLayout(this));
         preview=new TextureView(this);preview.setSurfaceTextureListener(this);surface.addView(preview);
         surface.addView(new Finder(this),new FrameLayout.LayoutParams(MATCH,MATCH));
-        hint=text("电脑选好共享文件夹后会显示二维码\n也可点「连接信息 → 手机扫码」重新打开",15,WHITE,false);
+        hint=text("扫描电脑「连接信息」里的二维码\n远程访问请扫电脑的远程邀请",15,WHITE,false);
         hint.setGravity(Gravity.CENTER);hint.setLineSpacing(dp(5),1);item(page,pad(hint,24,14),0);
         LinearLayout choose=btn(R.drawable.i_image,"从相册识别",0xff24423d,WHITE,this::album);
         add(page,choose,MATCH,WRAP,0,24,4,24,20);
@@ -91,15 +91,19 @@ public final class ScannerActivity extends Ui implements TextureView.SurfaceText
     private void parsed(String s){
         if(finished||isFinishing()||isDestroyed())return;
         try{
-            if(!s.startsWith("LANPAD1|")&&!s.startsWith("LP53|"))throw new Exception();
-            Lan.Target.read("",s);finished=true;
+            if(s.startsWith(RemoteWire.PREFIX))RemoteWire.parse(s);
+            else{
+                if(!s.startsWith("LANPAD1|")&&!s.startsWith("LP53|"))throw new Exception();
+                Lan.Target.read("",s);
+            }
+            finished=true;
             setResult(RESULT_OK,new Intent().putExtra("ticket",s));finish();
-        }catch(Exception e){hint.setText("这不是同桌连接码，请扫描电脑上的同桌二维码");}
+        }catch(Exception e){hint.setText(s!=null&&s.startsWith(RemoteWire.PREFIX)?"远程邀请格式无效，请在电脑上生成新邀请后重新扫码":"这不是同桌连接码，请扫描电脑上的同桌二维码");}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
         if(request==5&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)start();
-        else hint.setText("未开启相机权限。可从相册识别，或返回粘贴直连码。");
+        else hint.setText("未开启相机权限。可从相册识别，或返回粘贴直连码或远程邀请。");
     }
     @Override protected void onResume(){super.onResume();running=true;start();}
     @Override protected void onPause(){running=false;release();super.onPause();}

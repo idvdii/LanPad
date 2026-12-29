@@ -17,18 +17,22 @@ function interval(range, size) {
   return start <= end ? {start, end} : null
 }
 
-async function stream(req, res, filename, name, preview) {
+async function stream(req, res, filename, name, preview, verifyOpen) {
   const ext = path.extname(name).slice(1).toLowerCase()
   const type = Object.hasOwn(types, ext) ? types[ext] : null
   if (preview && !type) throw Error('此格式无法预览')
   // Metadata, ETag and bytes must all refer to the same open file.
   const file = await fs.promises.open(filename, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0))
   try {
-    const stat = await file.stat()
+    // Remote authorization must still match after the asynchronous open.
+    // Keep ordinary LAN validators unchanged for resumable transfers.
+    const stat = await file.stat({bigint: !!verifyOpen})
     if (res.destroyed) return
-    if (!stat.isFile() || stat.nlink !== 1) throw Error('请选择普通文件')
-    const {size, dev, ino, mtimeMs, ctimeMs} = stat
-    const etag = '"' + crypto.createHash('sha256').update([dev, ino, size, mtimeMs, ctimeMs].join(':')).digest('hex') + '"'
+    if (!stat.isFile() || Number(stat.nlink) !== 1) throw Error('请选择普通文件')
+    if (verifyOpen && !verifyOpen(stat)) throw Error('文件或授权已变化')
+    const size = Number(stat.size)
+    const {dev, ino, mtimeMs, ctimeMs} = stat
+    const etag = '"' + crypto.createHash('sha256').update([dev, ino, size, stat.mtimeNs ?? mtimeMs, stat.ctimeNs ?? ctimeMs].join(':')).digest('hex') + '"'
     const match = req.headers['if-match']
     if (match && match !== '*' && match !== etag) {
       res.writeHead(412)

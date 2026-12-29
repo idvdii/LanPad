@@ -329,3 +329,101 @@
 .nearDevice>span>strong{white-space:normal;overflow-wrap:anywhere}
 
 #roots .identitySuffix{flex:none;font-size:11px;font-variant-numeric:tabular-nums;letter-spacing:.025em;color:var(--muted)}
+
+/* Remote access is opt-in and intentionally separate from the LAN picker. */
+.entryTop h2{margin-right:auto}
+#homeAccess,#remoteAccess{color:var(--accent);font-size:13px;gap:7px}
+#homeAccess{padding:6px 10px}
+#homeAccess svg,#remoteAccess svg{width:17px;height:17px}
+#remoteAccess{margin-bottom:5px}
+.remoteEntry:not([data-status=""])[data-status]::after{
+ content:attr(data-status);font-size:11px;color:#155b4f;background:#e0f1eb;border-radius:10px;padding:1px 6px
+}
+#remoteAccess::after{margin-left:auto}
+#modal[data-view=home]{width:min(548px,96vw);padding:20px 24px 14px;max-height:94vh;overflow:auto}
+#modal[data-view=home] h2{margin-bottom:12px}
+#modal[data-view=home] #close{margin:10px 0 0;padding:8px}
+.homeAccess{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.homeAccess p,.homeAccess small{margin:0;line-height:1.55;font-size:13px;color:#4b6861;overflow-wrap:anywhere}
+.homeAccess button{margin:0;padding:9px 12px}
+.homeAccess h3{margin:0;font-size:14px}
+.homeAccess .connectionSwitch button{min-width:0;gap:6px;padding:9px 5px}
+.homeAccess .problem{color:var(--danger)}
+.homeAccess .homeFeedback,.homeAccess .homeNotice{padding:9px 12px;border-radius:9px;background:#edf6f3;color:var(--accent-strong)}
+.homeAccess .homeNotice,.homeAccess .homeFeedback.problem{background:#fff4e4;color:#833e09}
+.homeFeedback:empty{display:none}
+.homeHost,.homeVisitor,.homeForm,.homeSaved,.homeWait{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.homeWait{padding:20px 16px;background:var(--tint);border-radius:12px}
+.homeWait strong{font-size:16px}
+.homeForm label:first-child{font-weight:600}
+#modal #homeTicket{margin:0;padding:10px 12px}
+.homeCheck{display:flex;align-items:flex-start;gap:9px;font-size:13px;cursor:pointer;color:#24473f}
+.approval .homeCheck{margin:14px 0}
+.homeApproval .decisionBar{position:static}
+.homeApproval{max-height:95vh}
+@media(max-width:470px),(max-height:620px){
+ .homeApproval{padding:16px}
+ .homeApproval .approvalHeading,.homeApproval .homeCheck{margin:0 0 8px}
+ .homeApproval .readOffer{padding:9px 12px;margin-bottom:12px}
+ .homeApproval p{margin:8px 0}
+ .homeApproval .decisionBar button{padding-block:8px}
+}
+#modal .homeCheck input,.approval .homeCheck input{margin:2px 0;width:16px;height:16px;accent-color:var(--accent);flex:none}
+.homeCheck span{overflow-wrap:anywhere}
+.homeRow,.homeActions{display:flex;align-items:center;gap:8px}
+.homeRow{padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:#f9fcfb}
+.homeRow>div:first-child{flex:1;overflow-wrap:anywhere;min-width:0}
+.homeRow small{display:block;margin-top:4px;font-size:12px}
+.homeRow button{width:auto;padding:7px 10px;font-size:13px}
+.homeStatus{flex:none;font-size:12px;font-weight:600;background:#d7f1e7;color:#0b5948;border-radius:14px;padding:4px 10px}
+.homeStatus.paused{background:#fff2db;color:#823a12}
+#homeNetwork{width:100%;text-overflow:ellipsis}
+.homeInvitation{display:flex;gap:16px;align-items:center;justify-content:center;background:var(--tint);border-radius:14px;padding:12px}
+.homeInvitation div{display:grid;gap:8px;min-width:0}
+.homeMark{font-size:13px;color:var(--accent-strong);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.homeInvitation>button{width:auto;font-size:13px}
+.homeInvitation div button{padding:8px;font-size:13px}
+#homeQR{display:block;width:188px;max-width:100%;height:auto;border-radius:9px;image-rendering:pixelated}
+.homeInvitation #homeCopy{color:var(--accent);border-color:#a6d0c4;background:#fff}
+.homeInvitation #homeCopy:hover{background:#deefe9}
+.homeInvitation #homeCancel{background:transparent;border-color:transparent;color:#944b28}
+.homeInvitation #homeCancel:hover{background:#fbeee7}
+.homeHost .homeDisable{color:var(--danger);padding:8px}
+.homeHelp{border-top:1px solid var(--line);padding-top:8px}
+#detail .homeHelp summary{margin:0;color:var(--accent);font-weight:500}
+.homeHelp p,.homeHelp button{margin-top:8px}
+.homeHelp button{font-size:13px;white-space:normal}
+@media(max-height:620px){
+ #modal[data-view=home]{padding:14px 20px}
+ #modal[data-view=home] h2{font-size:19px;margin-bottom:9px}
+ .homeAccess,.homeHost,.homeVisitor,.homeForm{gap:8px}
+ .homeAccess .connectionSwitch button{padding-block:6px}
+ .homeRow{padding:8px 10px}
+ .homeInvitation{padding:8px}
+ .homeInvitation div{gap:5px}
+ #homeQR{width:170px}
+}
+@media(max-width:470px){
+ #modal[data-view=home]{padding:15px}
+ .homeAccess .connectionSwitch button{font-size:13px;gap:2px}
+ .homeAccess .connectionSwitch svg{display:none}
+ .homeInvitation{flex-direction:column;gap:10px}
+ .homeInvitation div{width:100%}
+ .homeInvitation>button{width:100%}
+ .homeRow:not(.homeIdentity){align-items:stretch;flex-direction:column}
+ .homeActions button{flex:1}
+ .entryTop{gap:4px}
+ .entryTop h2{font-size:20px}
+ #homeAccess{padding-inline:6px}
+}
+@media(max-width:380px),(min-width:711px) and (max-width:800px){
+ #homeAccess[data-status]::after{display:none}
+}
+@media(max-width:370px){
+ #homeAccess svg{display:none}
+ .homeApproval .decisionBar{flex-wrap:wrap}
+ .homeApproval .decisionBar button{min-width:100%}
+ .entryAction>svg:last-child{display:none}
+ .entryAction>span{white-space:normal}
+ .entryAction small{font-size:12px}
+}

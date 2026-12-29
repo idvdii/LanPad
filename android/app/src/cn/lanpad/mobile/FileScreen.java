@@ -89,7 +89,7 @@ final class FileScreen {
     }
     void rootPage(){
         boolean phone=a.link.phone();
-        a.header(phone?"对方的文件":"电脑文件",R.drawable.i_refreshcw,"刷新授权",()->a.reloadInfo(true));
+        a.header(phone?"对方的文件":a.link.remote?"远程文件":"电脑文件",R.drawable.i_refreshcw,"刷新授权",()->a.reloadInfo(true));
         LinearLayout c=a.body();
         LinearLayout who=a.pad(a.row(),3,8);a.add(who,a.icon(phone?R.drawable.i_smartphone:R.drawable.i_monitor,TEAL),21,21);a.gap(who,8);
         a.fill(who,a.one(a.text(a.link.device(),15,MUTE,true)));
@@ -114,6 +114,9 @@ final class FileScreen {
             }
             a.item(c,card,3);
         }
+        if(a.link.remote){
+            a.item(c,a.label("本次远程访问仅可查看和下载。需要更换目录时，请在电脑上重新设置。"),16);return;
+        }
         a.item(c,a.section("这部手机",null,null),16);
         LinearLayout offer=a.card();
         a.shareRow(offer);a.item(c,offer,2);
@@ -125,7 +128,7 @@ final class FileScreen {
             JSONObject root=roots.optJSONObject(i);
             if(root!=null&&root.optBoolean("write")){writable=true;break;}
         }
-        a.fill(v,a.text("待发送 "+a.shared.size()+" 项。"+(a.link.phone()?"手机间请使用文件夹共享，向电脑发送需先连接电脑。":writable?"请选择读写目录。":"请先在电脑上开放一个读写目录。"),14,BLUE,true));
+        a.fill(v,a.text("待发送 "+a.shared.size()+" 项。"+(a.link.remote?"远程访问只读，请连接有读写权限的局域网电脑。":a.link.phone()?"手机间请使用文件夹共享，向电脑发送需先连接电脑。":writable?"请选择读写目录。":"请先在电脑上开放一个读写目录。"),14,BLUE,true));
         a.add(v,a.action(R.drawable.i_x,"取消待发送文件",()->{a.shared.clear();a.show(1);}),48,48);a.item(c,v,8);
     }
     void folderPage(){
@@ -200,7 +203,8 @@ final class FileScreen {
                 a.gap(dock,10);
                 ImageView folderButton=a.action(R.drawable.i_folderplus,"新建文件夹",()->nameDialog(null));folderButton.setBackground(a.box(MINT,14));folderButton.setColorFilter(TEAL);a.add(dock,folderButton,50,50);
             }
-        }else if(a.link.phone())a.fill(dock,a.btn(R.drawable.i_smartphone,a.shareAction(),MINT,TEAL,a::phoneFolder));
+        }else if(a.link.remote)a.fill(dock,a.btn(R.drawable.i_lock,"远程只读 · 如何下载？",BG,TEAL,()->a.note("点文件名预览，点文件旁的「更多操作」可下载到手机。")));
+        else if(a.link.phone())a.fill(dock,a.btn(R.drawable.i_smartphone,a.shareAction(),MINT,TEAL,a::phoneFolder));
         else a.fill(dock,a.btn(R.drawable.i_lock,"只读 · 如何上传？",BG,MUTE,()->a.note("请在电脑「设置 → 已授权设备」里选择这台手机，将目录改为「读写」并保存")));
     }
     void scheduleRefresh(){
@@ -335,9 +339,9 @@ final class FileScreen {
             s.choice(R.drawable.i_folderplus,"新建文件夹",TEAL,()->nameDialog(null));
             s.choice(R.drawable.i_upload,"上传到这里",INK,this::uploadMenu);
         }
-        s.choice(R.drawable.i_folderopen,"切换共享目录",INK,()->{reset();a.show(1);});
+        s.choice(R.drawable.i_folderopen,a.link.remote?"查看远程目录":"切换共享目录",INK,()->{reset();a.show(1);});
         s.choice(R.drawable.i_arrowdownup,"排序方式",INK,this::sortMenu);
-        s.choice(R.drawable.i_smartphone,a.shareAction(),INK,a::phoneFolder);
+        if(!a.link.remote)s.choice(R.drawable.i_smartphone,a.shareAction(),INK,a::phoneFolder);
         s.show();
     }
     void sortMenu(){

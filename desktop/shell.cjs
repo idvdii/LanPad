@@ -146,6 +146,21 @@ async function handle(msg){
  if(msg.type==='shutdown-error')return failedSave(msg.message)
  if(closing)return
  if(msg.type==='ready'&&starting&&!win){try{open(msg.url)}catch{fail('无法打开独立窗口。请确认已完整解压并重新启动。')}return}
+ if(msg.type==='home-unlock'){
+  const {safeStorage}=require('electron')
+  const reply={type:'home-unlocked',id:msg.id}
+  try{
+   if(await safeStorage.isAsyncEncryptionAvailable()){
+    const current=msg.envelope?await safeStorage.decryptStringAsync(Buffer.from(msg.envelope,'base64')):null
+    const key=current?current.result:require('node:crypto').randomBytes(32).toString('hex')
+    if(!/^[0-9a-f]{64}$/.test(key))throw Error()
+    const envelope=current&&!current.shouldReEncrypt?msg.envelope:(await safeStorage.encryptStringAsync(key)).toString('base64')
+    Object.assign(reply,{key,envelope})
+   }
+  }catch{/* No fallback to an unprotected file. */}
+  if(service&&!exiting)service.postMessage(reply)
+  return
+ }
  if(msg.type==='requests'){if(liveWindow())win.flashFrame(!!msg.pending&&!win.isFocused());return}
  if(msg.type!=='folder'||!win||!Number.isInteger(msg.id))return
  const result={type:'picked',id:msg.id}
@@ -166,7 +181,7 @@ else{
  app.whenReady().then(()=>{
   const env={...process.env,LANPAD_DESKTOP:'1'}
   for(const k of ['LANPAD_TEST','LANPAD_QUEUE','LANPAD_PORTABLE','NODE_OPTIONS','ELECTRON_RUN_AS_NODE'])delete env[k]
-  if(env.LANPAD_LOOPBACK_ONLY!=='1'){delete env.LANPAD_TEST_DISCOVERY;delete env.LANPAD_TEST_PEER_PORT}
+  if(env.LANPAD_LOOPBACK_ONLY!=='1'){delete env.LANPAD_TEST_DISCOVERY;delete env.LANPAD_TEST_PEER_PORT;delete env.LANPAD_TEST_HOME}
   timer=setTimeout(()=>fail('服务启动超时，请确认本机允许同桌访问局域网。'),35000)
   service=utilityProcess.fork(path.join(__dirname,'main.cjs'),[],{env,serviceName:'同桌局域网服务',stdio:'pipe'})
   service.stdout?.resume();service.stderr?.resume()

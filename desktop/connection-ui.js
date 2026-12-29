@@ -283,10 +283,12 @@ export function joinForm({el,button},{folders,localName,levels,field,discover,su
   label.textContent=selected?'输入连接码':'粘贴直连码'
   code.placeholder=selected?'限时码或自定义码':'按 '+keyboard+' 粘贴，或输入完整限时码'
   help.textContent=selected?'在对方电脑「连接信息 → 手动连接」里查看限时码。':'请对方在「连接信息 → 另一台电脑」复制直连码。'
-  const mismatch=choice&&t&&choice.fp!==t.fp
-  const hint=t?'核对设备标识  '+deviceMark(t.fp)+'  ·  '+t.addr:''
+  const remote=credentials().includes('LPH1|')
+  const mismatch=!remote&&choice&&t&&choice.fp!==t.fp
+  const hint=remote?'这是远程邀请，请继续到「远程访问」核对。':t?'核对设备标识  '+deviceMark(t.fp)+'  ·  '+t.addr:''
   const next=mismatch?'直连码与所选设备不符，请取消选择或更换直连码。':hint
   if(targetHint.textContent!==next)targetHint.textContent=next
+  if(!waiting)connect.textContent=remote?'前往远程访问':'连接设备'
   targetHint.classList.toggle('mismatch',!!mismatch)
   deselect.hidden=!choice
   for(const b of list.querySelectorAll('button')){
@@ -327,7 +329,14 @@ export function joinForm({el,button},{folders,localName,levels,field,discover,su
   }
   msg.textContent='';render()
  }
+ // A remote invitation is not an ordinary LAN address. Keep it out of
+ // the unmasked address field and never include it in an address query.
  address.oninput=()=>{
+  if(address.value.includes('LPH1|')){
+   code.value=address.value.trim();address.value='';manual.open=false
+   code.dispatchEvent(new Event('input'));code.focus()
+   return
+  }
   if(address.value.trim()&&directTicket(credentials())){
    code.value='';msg.textContent='已改为手动地址，请输入对应的限时码或自定义码。'
   }else msg.textContent=''

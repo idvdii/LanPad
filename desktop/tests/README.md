@@ -1,6 +1,8 @@
-# 桌面与跨端回归 · 5.6.0-rc.4
+# 桌面与跨端回归 · 5.6.0-rc.5
 
-在包含 `desktop` 和 `android` 的**完整源码根目录**打开 PowerShell 7。使用 Node.js 24、npm 和可写的测试目录。所有组别都需先安装桌面端依赖。看到错误请先停在该步骤，避免后续测试读到旧产物。
+本版构建号为 `50595`。在包含 `desktop` 和 `android` 的**完整源码根目录**打开 PowerShell 7。使用 Node.js 24、npm 和可写的测试目录。所有组别都需先安装桌面端依赖。看到错误请先停在该步骤，避免后续测试读到旧产物。
+
+只检查远程访问时，安装桌面依赖后可直接看[第 11 节](#11-家庭远程访问)。完整回归中，Windows 打包版、Android 模拟器和离线指南都需要单独运行。
 
 ## 1. 核心检查
 
@@ -9,7 +11,16 @@ npm --prefix ./desktop ci --ignore-scripts --no-audit --no-fund
 npm --prefix ./desktop test
 ```
 
-[run.cjs](run.cjs) 核对项目版本和锁文件。存在 Android 工程时还会核对版本名、构建编号和共享源码。随后运行 [editor-sync.cjs](editor-sync.cjs)、[server-regression.cjs](server-regression.cjs)、[nearby-regression.cjs](nearby-regression.cjs) 和 [phone-nearby.cjs](phone-nearby.cjs)，检查文档重连、乱序与持久化、授权变化、目录读取、传输与范围请求等。其中包含真实窗口服务的本地监听地址检查，以及端口被占用、被系统保留、连续失败和遇到其他错误时的重试边界。该组直接使用源码，无需预先编译、安装 Chrome 或启动手机。
+[run.cjs](run.cjs) 核对项目版本和锁文件。存在 Android 工程时还会核对版本名、构建编号和共享源码。随后运行 [editor-sync.cjs](editor-sync.cjs) 验证编辑器同步，再依次执行下表的 **57 项**核心测试。该组直接使用源码，无需预先编译、安装 Chrome 或启动手机。
+
+| 脚本 | 默认项数 | 覆盖内容 |
+| --- | ---: | --- |
+| [server-regression.cjs](server-regression.cjs) | 26 | 本机监听、端口冲突及重试边界，乱序编辑与持久化、授权、目录读取、传输与范围请求 |
+| [nearby-regression.cjs](nearby-regression.cjs) | 13 | 发现与连接、双端审批、撤回、设备可见性及显示名称 |
+| [phone-nearby.cjs](phone-nearby.cjs) | 4 | 模拟手机端点与桌面连接，核对审批和反向通道的建立顺序 |
+| [home-access.cjs](home-access.cjs) | 14 | 远程邀请与身份、只读范围、文件打开后复核、有效期、重启、撤销、紧急锁定及缺少密钥时保留原配置 |
+
+远程访问用例使用回环 TCP 17752，手机附近协议测试使用回环 TCP 和 UDP 17694。占用相同端口的检查需要依次运行。
 
 ## 2. 界面与跨端回归
 
@@ -27,12 +38,15 @@ npm --prefix ./desktop run test:ui
 
 `test:ui` 先重跑核心检查，确认样例存在并重编译桌面资源。手机网页直接读取 `android/app/assets/` 里的打包文件。使用完整工程自带网页时，测试先在内存中重新构建并逐字节比对两个页面和许可。优先使用手机编辑器的依赖，未安装时使用桌面端相同版本的锁定依赖。如果改过手机网页源码，请先[重建安卓离线资源](../../android/BUILD.md)。测试另一份资源时可将 `LANPAD_PHONE_ASSETS` 设为包含 `editor.html` 和 `preview.html` 的目录绝对路径。指定外部资源后跳过本地网页一致性检查。
 
+核心检查结束后，脚本依次运行以下 **11 组**界面测试。
+
 | 脚本 | 关键判断 |
 | --- | --- |
 | [files.cjs](files.cjs) | 返回根目录、慢请求和刷新失败后仍指向正确目录。检查搜索、排序、分页、上传、改名与回收 |
 | [workspace.cjs](workspace.cjs) | 两个独立桌面服务，检查二维码与手动入口、取消审批、只读加入、授权协作、标题同步、降权和撤销连接 |
 | [onboarding.cjs](onboarding.cjs) | 首次选择目录后出现正方形二维码。停用定时检查验证即时审批，覆盖错选、拒绝重试、Esc 找回、仅连接、动态更换目录、默认权限与连接码轮换。另用模拟网卡验证断网恢复、切换地址和发现开关 |
 | [nearby-ui.cjs](nearby-ui.cjs) | 两个隔离窗口分别检查首页发现、同屏数字、Esc 找回、取消拒绝、授权和断开。两端无目录时分别从发起方、接收方追加只读共享。检测免输码路径是否调用剪贴板 |
+| [home-ui.cjs](home-ui.cjs) | 两台独立桌面实例验证远程入口、12 位标识、一次访问与双方同意免确认、只读预览和下载、撤销与忘记。检查邀请未出现在网址、控制台及浏览器存储中 |
 | [transfers.cjs](transfers.cjs) | 真实分块上传、暂停恢复、同名冲突、零字节下载、写入后响应丢失与损坏缓存 |
 | [preview.cjs](preview.cjs) | 文本编码、Markdown 和 Office 内容、损坏文件提示、图片缩放与视频跳转。PDF 检查加载容器并截图，内容还需人工复核 |
 | [grid.cjs](grid.cjs) | 双端并发修改、表格结构、重新打开、只读行为和 HTML 导出 |
@@ -49,11 +63,14 @@ npm --prefix ./desktop run test:ui
 ```powershell
 npm --prefix ./desktop run test:window
 node ./desktop/tests/nearby-window.cjs
+node ./desktop/tests/home-window.cjs
 ```
 
 [window.cjs](window.cjs) 默认读取 `pack-desktop/current-win32-x64.txt`。也可将 `LANPAD_QA_PATH` 指向完整解压后含 `同桌.exe` 的目录。测试启动真实的 Electron 应用，使用临时配置和模拟对话框结果，核对窗口隔离、取消后重新选目录、二维码比例、设备标识、电脑直连入口、预览、临时写入失败后重试和退出前的最后一次编辑。它不检查真实系统选择器的外观或权限交互。
 
 [nearby-window.cjs](nearby-window.cjs) 从同一交付目录启动两个应用实例。每个实例使用自己的临时用户目录，以真实 UDP 回环、TLS、审批和文件通道完成连接。目录选择器返回测试文件夹，随后打开文本并断开。这个脚本不接触物理局域网。
+
+[home-window.cjs](home-window.cjs) 也支持 `LANPAD_QA_PATH`。只运行此项时，准备当前 Windows x64 包和桌面依赖即可，脚本会自行生成临时资料。它启动同一交付包的两个独立 Electron 实例，分别使用临时配置，只接入回环地址，模拟目录选择和剪贴板。两端同意后检查系统保护的数据密钥和加密配置。重启两个应用后，确认没有自动建立会话，再由访客主动重连、预览只读文件。最后验证撤销信任会断开访客，关闭远程访问后再次启动仍保持关闭。
 
 ## 4. 响应速度
 
@@ -166,7 +183,39 @@ node ./docs/guide/build.cjs
 node ./desktop/tests/guide.cjs
 ```
 
-第二条命令需要桌面依赖和 Chrome。[指南检查](guide.cjs)验证五条路线共 27 个画面，覆盖 320、375、850、920、1366 像素宽度、放大、键盘切换、打印布局、脚本禁用和外部请求。临时设置 `LANPAD_GUIDE_SCREENS=1` 可在测试目录保存布局截图。替换图片后先核对来源和两端的核对数字，禁止将真实连接码放入指南。
+第二条命令需要桌面依赖和 Chrome。[指南检查](guide.cjs)验证 **6 个场景、35 步**。手机连电脑、电脑连手机、两部手机、两台电脑、扫码与上传、远程访问分别为 6、6、5、4、6、8 步。远程访问场景的前 5 步覆盖首次连接，另有 3 步可选操作。检查涵盖 320、375、850、920、1366 像素宽度、放大、键盘切换、打印布局、脚本禁用和外部请求。临时设置 `LANPAD_GUIDE_SCREENS=1` 可在测试目录保存布局截图。替换图片后先核对来源和设备标识，不得放入可用的邀请、连接码或二维码。
+
+## 11. 家庭远程访问
+
+先按第 1 节安装桌面依赖，再按需逐条执行。`home-access.cjs` 已纳入核心测试，`home-ui.cjs` 已纳入界面回归。单独运行桌面界面或安卓联调时需要 Chrome 和最新桌面资源，脚本自行生成资料，无需准备第 2 节的 Office 和视频样例。
+
+```powershell
+node --test ./desktop/tests/home-access.cjs
+node ./desktop/build.cjs
+node ./desktop/tests/home-ui.cjs
+```
+
+服务测试使用独立临时配置和回环服务。到期边界测试只调整测试进程内的时间读数，不修改系统时钟。桌面界面测试在 1120 × 760 和 800 × 550 窗口中检查两端申请和审批。详见[服务验收](../../docs/远程访问-服务验收.md)和[桌面操作及六组界面检查](../../docs/远程访问-桌面.md)。
+
+**Windows 打包版**按[第 3 节](#3-windows-应用窗口)运行 `home-window.cjs`。本版两个打包实例已通过系统密钥保护、应用重启恢复、主动重连、撤销和停用检查。
+
+**Android 15 模拟器**使用第 5、7 节的专用 `LanPadQA` AVD，安装当前版本的普通试用包，解锁后让应用处于未连接状态。确保桌面回环 17652 和 17752 端口可用。示例中的序列号和 ADB 端口替换为该测试实例的值。
+
+```powershell
+node ./desktop/tests/android-home.cjs emulator-5588 5037
+```
+
+[android-home.cjs](android-home.cjs) 使用 [android-qr-image.cjs](android-qr-image.cjs) 的相册识别流程，与第 7 节的局域网扫码共用。辅助脚本会把本次生成的临时二维码放进模拟器的 `Pictures`，从系统文件选择器选取同名图片。它由联调脚本调用，无需单独执行。模拟器通过 `10.0.2.2` 访问电脑回环服务。
+
+本版在 Android 15 模拟器中已通过以下检查。
+
+1. 从相册识别一次远程邀请，核对两端 12 位设备标识。手机提交申请前，电脑没有待处理项。两端免确认选项默认均未勾选。
+2. 双方主动勾选并由电脑批准后，手机只看到指定的只读文件夹。下载 1,048,699 字节的合成文件，手机副本的 SHA-256 与源文件一致。
+3. 断开并重启手机应用，点已记住的电脑可免确认重连。再次断开后选择「撤销授权并忘记」，电脑端信任消失。重启手机应用后也不再显示这台电脑。
+
+需要检查单次批准、设备端撤销、拒绝和自然超时时，可在专用模拟器上临时设置 `LANPAD_HOME_MATRIX=1` 再运行 `android-home.cjs`。该项会完整等待一次 90 秒审批到期。测试结束后将选项恢复原值。
+
+临时设置 `LANPAD_HOME_SCREENSHOTS=1` 可让 `home-ui.cjs` 或 `android-home.cjs` 把演示图写入仓库同级的 `qa-rc5-ui/`。演示图不包含邀请二维码。模拟器的 `Pictures` 和 `Download/同桌` 会留下临时邀请图和样例文件，请勿将它们用作配图或转发。上述回归未覆盖实体相机、真实异地网络或 macOS 运行。
 
 ## 测试边界
 

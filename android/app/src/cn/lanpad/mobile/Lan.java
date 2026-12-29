@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 import okhttp3.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Direct connection to the user's actual LanPad service. Credentials stay in memory. */
+/** Pinned connection to the selected LanPad service. Session cookies stay in memory. */
 final class Lan {
     static final String HEX="[A-F0-9]", PIN=HEX+"{26}", FP=HEX+"{64}";
     static final SecureRandom RNG = new SecureRandom();
@@ -38,7 +38,7 @@ final class Lan {
         if(e instanceof SocketTimeoutException)return "连接超时，请确认对方仍在线，或检查申请是否已过期";
         if(e instanceof SSLException||e instanceof CertificateException)return "设备标识已变化或证书已过期，请刷新列表或重新扫码";
         if(e instanceof SecurityException)return "访问权限不足，请检查局域网权限或重新选择文件";
-        if(e instanceof ConnectException||e instanceof NoRouteToHostException||e instanceof UnknownHostException)return "无法访问对方，请确认设备在同一个可互访的局域网，检查 Wi-Fi 和防火墙设置。";
+        if(e instanceof ConnectException||e instanceof NoRouteToHostException||e instanceof UnknownHostException)return "无法访问对方，请确认同桌正在运行，检查两端的网络和防火墙。";
         if(e instanceof FileNotFoundException)return "找不到文件，请刷新列表或重新选择";
         for(Throwable x=e;x!=null;x=x.getCause())
             if(x instanceof EOFException||x instanceof SocketException)return "与对方的连接已中断，请检查网络后重试";
@@ -121,6 +121,7 @@ final class Lan {
         }
     }
     final String address,base,userAgent;
+    final boolean remote;
     final OkHttpClient client;
     private final OkHttpClient reader;
     final Pin pin;
@@ -134,7 +135,12 @@ final class Lan {
     volatile Runnable onClose;
     boolean phone(){return info!=null&&info.optBoolean("phone");}
     boolean nearby(){return info!=null&&info.optBoolean("nearbyLink");}
-    Lan(Target t,String version)throws Exception{
+    Lan(Target t,String version)throws Exception{this(t,version,false);}
+    Lan(RemoteWire.Endpoint home,String version)throws Exception{
+        this(new Target(home.address,home.fp,"",false),version,true);
+    }
+    private Lan(Target t,String version,boolean remote)throws Exception{
+        this.remote=remote;
         address=t.address; base="https://"+address;pin=new Pin(t);
         userAgent="LanPad-Android/"+(version.matches("[0-9A-Za-z.+_-]+")?version:"unknown");
         SSLContext context=SSLContext.getInstance("TLS");
@@ -153,6 +159,7 @@ final class Lan {
     }
     Request.Builder request(String route)throws Notice{
         require(!closed&&route.startsWith("/")&&!route.startsWith("//"),"连接已断开");
+        require(!remote||RemoteSession.permits(route,info),"远程访问仅可查看和下载指定目录");
         Request.Builder r=new Request.Builder().url(base+route).header("Origin",base).header("X-LanPad","1").header("Accept-Encoding","identity").header("User-Agent",userAgent);
         if(!cookie.isEmpty())r.header("Cookie",cookie);
         return r;
@@ -260,6 +267,7 @@ final class Lan {
         try(Response r=ping.execute()){
             check(r);
             JSONObject next=new JSONObject(small(r,1024*1024));
+            if(remote&&!RemoteSession.matches(next,info))throw new SessionEnded();
             if(!next.optBoolean("ok")||next.optBoolean("host")||next.optBoolean("phone")!=phone())throw new SessionEnded();
             if(phone()){
                 JSONArray folders=next.optJSONArray("folders");
@@ -279,10 +287,15 @@ final class Lan {
     String device(){return info==null?"电脑":info.optString("device","电脑");}
     boolean writable(String fid){return permitted(fid,true);}
     boolean permitted(String fid,boolean writing){
-        if(writing&&phone())return false;
+        if(writing&&(phone()||remote))return false;
         JSONArray roots=info==null?null:info.optJSONArray("folders");
         if(roots!=null)for(int i=0;i<roots.length();i++){JSONObject f=roots.optJSONObject(i);if(f!=null&&f.optString("id").equals(fid))return !writing||f.optBoolean("write");}
         return false;
+    }
+    synchronized void acceptCookie(String value)throws Notice{
+        // Approval may have succeeded just as the user dismissed the pending request.
+        if(closed){logout(value);throw new Notice("已取消连接");}
+        cookie=value;
     }
     synchronized void close(){
         if(closed)return;

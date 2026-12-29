@@ -85,6 +85,11 @@ const cross=require('./cross-link')(configDir,
   for(const s of sessions.values())if(s.method==='cross'||s.cross)revoke(s,'解除跨网段配对')
   for(const [id,peer] of peers)if(peer.cross)disconnectPeer(id,peer,'解除跨网段配对')
  })
+const homeAccess=require('./home-access')({
+ configDir,isolated:loopbackOnly,emulator,pending,approvalChanged,peers,disconnectPeer,preflight,log,sharedFolder,resolvePath,visibleName,
+ choose:res=>testDirs.length?testDirs.shift():selectFolder(res),
+ locked:()=>locked,stopping:()=>!!stopping,alias:()=>config.alias,duration:()=>config.minutes*60000
+})
 function emergency(enable){
  if(enable){
  locked=true;epoch++;cross.reset();clearNearby()
@@ -200,6 +205,7 @@ function codeStatus(){
  return {auto:codes.auto,ttl:codes.ttl,custom:!!codes.verifier,deadline,pin}
 }
 function rotate(){
+ homeAccess.reset()
  clearNearby();cross.forget()
  storeCodes({...codes,auto:true,verifier:null})
  renew()
@@ -246,10 +252,10 @@ function fresh(login){
  return login.method==='auto'?pin===login.version&&Date.now()<deadline:codes.verifier===login.version
 }
 function summary(){
- const describe=s=>({method:s.method,id:s.id,ip:s.ip,name:s.name,docs:s.docs,expire:s.expire,rights:Object.fromEntries(s.acl),...(s.mark?{mark:s.mark}:{}),...(s.phone?{phone:true}:{})})
+ const describe=s=>({...(s.method==='home'?{folder:s.folder,remember:s.remember}:{}),method:s.method,id:s.id,ip:s.ip,name:s.name,docs:s.docs,expire:s.expire,rights:Object.fromEntries(s.acl),...(s.mark?{mark:s.mark}:{}),...(s.phone?{phone:true}:{})})
  const incoming=[...peers].filter(([,p])=>p.reverse&&sessions.has(p.grant.token)&&!phones.pending(p.grant))
   .map(([id,p])=>({id,addr:p.addr,grant:p.grant.id,...(p.grant.phone?{phone:true}:{})}))
- return {cross:cross.state(),incoming,visible,locked,fingerprint,urls:endpoints(),codes:codeStatus(),config,defaults:Object.fromEntries(defaults),pending:[...pending.values()].map(describe),users:[...sessions.values()].filter(s=>!phones.pending(s)).map(describe),audit}
+ return {homeAccess:homeAccess.summary(),cross:cross.state(),incoming,visible,locked,fingerprint,urls:endpoints(),codes:codeStatus(),config,defaults:Object.fromEntries(defaults),pending:[...pending.values()].map(describe),users:[...sessions.values()].filter(s=>!phones.pending(s)).map(describe),audit}
 }
 function provision(s,rights,docs){
  check(rights&&typeof rights==='object'&&!Array.isArray(rights)&&typeof docs==='boolean')
@@ -290,7 +296,7 @@ function control(get){
  const before={...config}
  saveSettings(next)
  if(before.approval!==next.approval){
- for(const q of pending.values())if(q.method!=='nearby')q.finish(false)
+ for(const q of pending.values())if(q.method!=='nearby'&&q.method!=='home')q.finish(false)
  if(next.approval)for(const s of sessions.values())if(!s.approved)revoke(s,'已开启人工审批')
  }
  if(next.nearby!==before.nearby)clearNearby()
@@ -305,6 +311,10 @@ function control(get){
  defaults.set(id,get('value'));log('新连接的目录权限已更新')
  }else if(op==='approve'||op==='deny'){
  const q=pending.get(id);check(q&&q.expire>Date.now(),'请求已过期')
+ if(q.method==='home'){
+  q.finish(op==='approve',get('remember')==='1')
+  return summary()
+ }
  if(op==='approve'){
   const rights=JSON.parse(get('rights'))
   // A second owner window can remove or replace a root during review. A
@@ -602,7 +612,7 @@ function disconnectPeer(id,peer,reason){
  for(const request of peer.requests)request.destroy()
  peer.agent.destroy()
  const headers={cookie:peer.cookie,origin:peer.base,'x-lanpad':'1'}
- const req=https.request(peer.base+'/logout',{method:'POST',ca:peer.ca,agent:false,headers},response=>response.resume())
+ const req=https.request(peer.base+'/logout',{method:'POST',ca:peer.ca,...peer.homeOptions,agent:false,headers},response=>response.resume())
  req.on('error',()=>{})
  req.setTimeout(5000,()=>req.destroy());req.end()
 }
@@ -787,9 +797,14 @@ async function pair(addr,headers,res,grants,link=null,notify=null){
  }catch(error){disconnectPeer(id,peer,'取消配对');throw error}
 }
 function relay(r,res,peer,route){
+ if(peer.homeOptions&&!require('./home-wire').permits(r.method,route,peer.homeInfo)){
+  res.writeHead(403,{'Content-Type':'application/json; charset=utf-8'})
+  return res.end(JSON.stringify('远程访问仅读取文件。'))
+ }
  if(peer.reverse)return reverseRelay(r,res,peer,route)
  const headers=relayHeaders(r,{cookie:peer.cookie,origin:peer.base,'x-lanpad':'1'})
- const req=https.request(peer.base+route,{method:r.method,headers,ca:peer.ca,agent:peer.agent},up=>{
+ const req=https.request(peer.base+route,{method:r.method,headers,ca:peer.ca,...peer.homeOptions,agent:peer.agent},up=>{
+  if(peer.homeOptions&&route==='/info'&&r.method==='GET')return require('./home-guest').relayInfo(res,up,peer.homeInfo).catch(()=>relayError(res))
   relayResponse(res,up,up.statusCode,up.headers)
  })
  peer.requests.add(req)
@@ -800,14 +815,21 @@ function relay(r,res,peer,route){
  r.pipe(req)
 }
 function bridge(r,s,h,peer,route){
- const remote=new WebSocket('ws'+peer.base.slice(4)+route,{ca:peer.ca,headers:{Cookie:peer.cookie,Origin:peer.base},handshakeTimeout:6000,maxPayload:32*1024*1024})
+ const fileOnly=!!peer.homeOptions
+ if(fileOnly&&route!=='/sync/'+peer.homeInfo.room+'?files=1')return s.destroy()
+ const remote=new WebSocket('ws'+peer.base.slice(4)+route,{ca:peer.ca,...peer.homeOptions,headers:{Cookie:peer.cookie,Origin:peer.base},handshakeTimeout:6000,maxPayload:fileOnly?512:32*1024*1024,perMessageDeflate:!fileOnly})
  remote.on('error',()=>s.destroy());peer.sockets.add(remote)
  remote.on('close',()=>{peer.sockets.delete(remote);s.destroy()})
  s.once('close',()=>remote.terminate())
  remote.once('open',()=>wss.handleUpgrade(r,s,h,c=>{
  c.on('error',()=>remote.terminate())
- c.on('message',(b,binary)=>remote.send(b,{binary}))
- remote.on('message',(b,binary)=>c.send(b,{binary}))
+ // Remote visitors only receive read-only status notices. Neither side
+ // may exchange editor updates or grant changes on this channel.
+ c.on('message',(b,binary)=>fileOnly?remote.terminate():remote.send(b,{binary}))
+ remote.on('message',(b,binary)=>{
+  if(fileOnly&&(binary||!['limited','files'].includes(b.toString())))return remote.terminate()
+  if(c.readyState===1)c.send(b,{binary})
+ })
  }))
 }
  
@@ -885,6 +907,7 @@ async function handler(r,res){
   }
   finally{askingNearby.delete(row.fp)}
  }
+ if(host&&post&&api==='/home-access')return reply(await homeAccess.control(get,r,res))
  if(host&&post&&api==='/cross'){
   const op=get('op')
   if(op==='connect'){
@@ -1057,6 +1080,7 @@ function stop(){
    channel.saveError()
    throw Error('协作文档未能保存。请检查磁盘空间和写入权限，或先导出文档。')
   }
+  homeAccess.shutdown()
   setTimeout(()=>process.exit(0),200)
  })()
  return stopping

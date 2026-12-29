@@ -28,7 +28,7 @@ h1{font-size:clamp(28px,3vw,38px);letter-spacing:-.028em;line-height:1.3}
 .intro{padding:32px 0 23px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .network{gap:8px;color:var(--sub);font-size:15px;line-height:1.65}
 .network svg{color:var(--accent)}
-.switch{display:flex;gap:4px;padding:5px;border-radius:14px;background:#e9efeb;max-width:750px;margin-bottom:20px}
+.switch{display:flex;gap:4px;padding:5px;border-radius:14px;background:#e9efeb;max-width:890px;margin-bottom:20px}
 .mode{justify-content:center;gap:8px;padding:10px 12px;font-weight:600;flex:1 1 auto;border-radius:10px;line-height:24px;color:#405d55}
 .mode:hover,.zoom:hover,.step:hover{background:#f2f8f4;color:var(--accent)}
 .mode[aria-pressed=true],#next{background:var(--accent);color:#fff}
@@ -107,7 +107,8 @@ dialog button{flex:none;background:var(--accent);color:#fff;border-radius:10px;f
  #steps{margin:10px 0 18px}.tip{margin:16px 0}.actions{padding-top:12px}.help{margin:26px 0}
  #shot{max-height:520px}#shot.portrait{max-height:500px}
 }
-@media(max-width:660px){.switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.mode:last-child{grid-column:1/-1}}
+@media(max-width:880px){.switch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:565px){.switch{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:530px){
  .top{height:55px}.brand{font-size:18px;gap:7px}.brand svg{width:30px;height:30px}.brand small{font-size:13px}.edition{font-size:12px}
  .mode{font-size:14px;gap:4px;padding:10px 3px}.mode svg{width:16px;height:16px}
@@ -129,7 +130,7 @@ dialog button{flex:none;background:var(--accent);color:#fff;border-radius:10px;f
 <body>
 <header><div class="top"><div class="brand">@icon(logo) 同桌 <small>LanPad</small></div><span class="edition">离线指南　@version</span></div></header>
 <main>
-<div class="intro"><h1>第一次连接设备</h1><p class="network">@icon(wifi)先连同一个 Wi-Fi，电脑也可用网线。手机免扫码需要 Android 12 或更新系统。</p></div>
+<div class="intro"><h1>第一次连接设备</h1><p class="network">@icon(wifi)<span id="networkText">同一局域网可直接连接。在外面查看家里电脑的文件，请选「远程访问」。</span></p></div>
 <nav class="switch" aria-label="想做什么">@switch</nav>
 <section class="guide" aria-label="逐步操作">
 <div class="copy">
@@ -146,12 +147,12 @@ dialog button{flex:none;background:var(--accent);color:#fff;border-radius:10px;f
  <figcaption></figcaption>
 </figure>
 </section>
-<noscript>浏览器禁用了脚本，以下列出五种操作步骤。</noscript>
+<noscript>浏览器禁用了脚本。下方列出 @flowCount 种连接方式的全部步骤。</noscript>
 <noscript><style>#paper{display:block}.guide,.switch,footer button{display:none}</style></noscript>
 <section id="paper">@print</section>
 <section class="help"><h2>连接时遇到问题</h2>@faq</section>
 </main>
-<footer><span>地址、名称和核对数字均为示例。请勿公开自己的二维码和直连码。</span><button type="button" id="print">打印全部步骤</button></footer>
+<footer><span>地址、名称和核对数字均为示例。请勿公开自己的二维码、直连码和远程邀请。</span><button type="button" id="print">打印全部步骤</button></footer>
 <dialog aria-labelledby="desc"><div class="fullHead"><span id="desc"></span><button type="button" id="size">看全图</button><button id="close" type="button" autofocus>关闭</button></div><div id="pan" tabindex="0" aria-label="放大后可滑动查看图片"><img id="enlarged" alt=""></div></dialog>
 <template id="mobile">@icon(mobile)</template><template id="computer">@icon(pc)</template>
 <script>
@@ -169,7 +170,7 @@ function setStep(n,move=false){
  $('#title').textContent=title
  $('#body').textContent=body
  $('#tip').textContent=tip
- $('.tip').toggleAttribute('data-caution',id==='rights'||id==='scan'||id==='consent'||id==='review'||id==='mobileReview')
+ $('.tip').toggleAttribute('data-caution',['mobileCheck','homeReview'].includes(id)||id==='rights'||id==='scan'||id==='consent'||id==='review'||id==='mobileReview')
  $('#where').textContent=where
  $('#device').replaceChildren($(/手机/.test(where)?'#mobile':'#computer').content.cloneNode(true))
  $('.picture').setAttribute('aria-label','放大图片，'+alt)
@@ -187,6 +188,8 @@ function setStep(n,move=false){
 }
 function setFlow(i){
  flow=i
+ $('#networkText').textContent=flows[i].icon==='home'?'两端先加入同一个私人网络。首次连接要在家里电脑上确认。':
+  '先连同一个 Wi-Fi，电脑也可用网线。手机附近连接需 Android 12 或更新系统。'
  modes.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
  $('#goal').textContent=flows[i].title
  const steps=flows[i].steps.map(([,where,title],j)=>{
@@ -212,7 +215,7 @@ document.addEventListener('keydown',e=>{
  if(e.target.closest('.switch')){const i=(modes.indexOf(e.target)+by+modes.length)%modes.length;setFlow(i);modes[i].focus();return}
  setStep(step+by,true)
 })
-const centers={landing:[.707,.51],wait:[.77,.52],consent:[.56,.60],connected:[.6,.63],start:[.71,.41],scan:[.25,.24],scanner:[.5,.62],phone:[.73,.47],mobileHome:[.73,.47],mobileReview:[.57,.76],mobileWait:[.5,.73],sent:[.5,.7],review:[.5,.76],empty:[.5,.72],folder:[.5,.86],receive:[.72,.34],hostHome:[.78,.5],hostWait:[.56,.5],hostConnected:[.57,.65],hostShare:[.31,.45],hostApprove:[.5,.62],approve:[.66,.71],rights:[.72,.58],files:[.47,.8]}
+const centers={homeSetup:[.55,.57],homeEnable:[.52,.54],mobileAway:[.5,.57],mobileCheck:[.45,.64],homeReview:[.53,.8],mobileFiles:[.84,.38],mobileSaved:[.45,.4],homeManage:[.63,.62],landing:[.707,.51],wait:[.77,.52],consent:[.56,.60],connected:[.6,.63],start:[.71,.41],scan:[.25,.24],scanner:[.5,.62],phone:[.73,.47],mobileHome:[.73,.47],mobileReview:[.57,.76],mobileWait:[.5,.73],sent:[.5,.7],review:[.5,.76],empty:[.5,.72],folder:[.5,.86],receive:[.72,.34],hostHome:[.78,.5],hostWait:[.56,.5],hostConnected:[.57,.65],hostShare:[.31,.45],hostApprove:[.5,.62],approve:[.66,.71],rights:[.72,.58],files:[.47,.8]}
 function setScale(detailed){
  const pan=$('#pan'),large=$('#enlarged'),[x,y]=centers[$('#shot').dataset.kind]||[.5,.5]
  pan.classList.toggle('closeup',detailed)

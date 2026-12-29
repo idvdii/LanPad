@@ -17,10 +17,11 @@ async function run(){
    await page.locator('#shot').evaluate(img=>img.decode())
    if(process.env.LANPAD_GUIDE_SCREENS==='1')await page.screenshot({path:path.resolve(__dirname,'guide-'+suffix+'.png')})
    const layouts=[]
-   for(let m=0;m<5;m++){
+   for(let m=0;m<6;m++){
     await page.locator('.mode').nth(m).click()
-    const n=[6,6,5,4,6][m];assert.equal(await page.locator('.step').count(),n)
-    assert.equal(await page.locator('.mode[aria-pressed=true]').innerText(),['手机连电脑','电脑连手机','两部手机','两台电脑','扫码与上传'][m])
+    assert.equal((await page.locator('#networkText').innerText()).includes('私人网络'),m===5)
+    const n=[6,6,5,4,6,8][m];assert.equal(await page.locator('.step').count(),n)
+    assert.equal(await page.locator('.mode[aria-pressed=true]').innerText(),['手机连电脑','电脑连手机','两部手机','两台电脑','扫码与上传','远程访问'][m])
     for(let i=0;i<n;i++){
      await page.locator('.step').nth(i).click()
      await page.locator('#shot').evaluate(img=>img.decode())
@@ -32,7 +33,7 @@ async function run(){
      })
      assert.equal(x,w,[w,m,i,x]);assert.equal(curr,String(i+1))
      assert(box>=150,[w,m,i,box]);assert.equal(issue.length,0,JSON.stringify({w,m,i,issue}))
-     const required=m===4?4:3,optional=i>=required
+     const required=m===5?5:m===4?4:3,optional=i>=required
      const count=await page.locator('#count').innerText()
      assert.equal(count.startsWith('可选'),optional)
      assert.equal(await page.locator('.step[data-extra]').count(),n-required)
@@ -40,6 +41,7 @@ async function run(){
      layouts.push(area)
      if(m===0&&i===1&&process.env.LANPAD_GUIDE_SCREENS==='1')await page.screenshot({path:path.resolve(__dirname,'guide-'+suffix+'-2.png')})
      if(m===4&&i===4&&process.env.LANPAD_GUIDE_SCREENS==='1')await page.screenshot({path:path.resolve(__dirname,'guide-'+suffix+'-write.png')})
+     if(m===5&&i===0&&process.env.LANPAD_GUIDE_SCREENS==='1')await page.screenshot({path:path.resolve(__dirname,'guide-'+suffix+'-home.png')})
      if(i===2||m===0&&i===0||m===4&&i===5){
       await page.locator('.zoom').click()
       await page.locator('dialog[open]').waitFor();await page.locator('#enlarged').evaluate(img=>img.decode())
@@ -66,15 +68,18 @@ async function run(){
    assert(await page.locator('details p').first().isVisible())
    await page.emulateMedia({media:'print'})
    assert(await page.locator('#paper').isVisible())
-   assert.equal(await page.locator('#paper li').count(),27)
-   console.log('PASS',w,'px · 27 steps, offline, zoom, key navigation, help + print. Guide heights',Math.min(...layouts),Math.max(...layouts))
+   assert.equal(await page.locator('#paper li').count(),35)
+   console.log('PASS',w,'px · 35 steps, offline, zoom, key navigation, help + print. Guide heights',Math.min(...layouts),Math.max(...layouts))
    await page.close()
   }
   const fallback=await browser.newPage({javaScriptEnabled:false,offline:true})
   await fallback.goto(href)
   assert(await fallback.locator('#paper').isVisible())
   assert(!(await fallback.locator('.guide').isVisible()))
-  assert.equal(await fallback.locator('#paper li').count(),27)
+  assert.equal(await fallback.locator('#paper li').count(),35)
+  const groups=await fallback.locator('#paper article').count()
+  assert.equal(groups,6)
+  assert((await fallback.locator('body').innerText()).includes('列出 '+groups+' 种连接方式'))
   assert.deepEqual(errors,[])
   assert.deepEqual(external,[])
   console.log('PASS no script fallback, no browser errors or network requests')

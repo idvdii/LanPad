@@ -38,6 +38,7 @@ public final class MainActivity extends Ui {
     boolean foreground,discovering,connecting,manualRefresh;
     int tab=0;
     final NearbyPanel near=new NearbyPanel(this);
+    final RemotePanel remote=new RemotePanel(this);
     Lan pickingTree;
     volatile int attempt;
     String discoverNote="",renderedDevices="";
@@ -99,7 +100,7 @@ public final class MainActivity extends Ui {
             }
             if(items.size()>100){note("每次最多发送 100 项，请分批选择");return;}
             if(items.isEmpty()){note("请选择要发送的文件或图片");return;}
-            shared.clear();shared.addAll(items);tab=link==null?0:1;
+            shared.clear();shared.addAll(items);tab=link==null||link.remote?0:1;
         }catch(Exception invalid){note("暂时无法读取这些文件，请从同桌里选择文件");}
     }
     static boolean acceptable(Uri u){return u!=null&&"content".equals(u.getScheme())&&u.getAuthority()!=null;}
@@ -164,6 +165,7 @@ public final class MainActivity extends Ui {
         String[] names={"设备","文件","协作","传输"};
         tabs.setPadding(dp(6),dp(7),dp(6),dp(6));tabs.setMinimumHeight(dp(70));
         for(int i=0;i<4;i++){
+            if(i==2&&link!=null&&link.remote)continue;
             int k=i;boolean on=i==tab;
             LinearLayout b=col();b.setGravity(Gravity.CENTER);b.setContentDescription(names[i]);b.setSelected(on);
             FrameLayout top=new FrameLayout(this);if(on)top.setBackground(box(MINT,18));add(b,top,58,32);
@@ -191,14 +193,19 @@ public final class MainActivity extends Ui {
     void devices(){
         LinearLayout bar=pad(row(),20,10,8,9);
         add(bar,icon(R.drawable.mark,0),34,34);gap(bar,10);add(bar,text("同桌",23,INK,true),WRAP,WRAP);
-        gap(bar,7);fill(bar,text("LanPad",14,TEAL,true));
+        gap(bar,7);fill(bar,one(text("LanPad",14,TEAL,true)));
+        if(link==null){
+            TextView visit=pad(text("远程访问",14,TEAL,true),12,10);
+            visit.setGravity(Gravity.CENTER);visit.setMinHeight(dp(48));
+            add(bar,tap(visit,remote::open),WRAP,WRAP);
+        }
         add(bar,action(R.drawable.i_settings,"设置",this::preferences),48,48);
         item(page,bar,0);
         LinearLayout c=body();
         if(!shared.isEmpty()){
             LinearLayout pendingFiles=pad(row(),14,9,4,9);pendingFiles.setBackground(box(SKY,17));
             add(pendingFiles,icon(R.drawable.i_send,BLUE),22,22);gap(pendingFiles,12);
-            LinearLayout summary=pairText(shared.size()+" 个文件待发送",link==null?"连接电脑后选择保存位置":link.phone()?"发送单个文件需要连接电脑":"打开电脑目录后点发送");
+            LinearLayout summary=pairText(shared.size()+" 个文件待发送",link==null?"连接电脑后选择保存位置":link.remote?"远程只读，请连接可写的局域网电脑":link.phone()?"发送单个文件需要连接电脑":"打开电脑目录后点发送");
             fill(pendingFiles,link==null?summary:tap(summary,()->show(1)));
             add(pendingFiles,action(R.drawable.i_x,"取消待发送文件",()->{shared.clear();show(0);}),48,48);
             item(c,pendingFiles,8);
@@ -312,14 +319,21 @@ public final class MainActivity extends Ui {
         Lan l=link;
         LinearLayout hero=pad(col(),20,21);hero.setBackground(box(DARK,22));
         LinearLayout h=row();add(h,icon(l.phone()?R.drawable.i_smartphone:R.drawable.i_monitor,LIME),25,25);gap(h,10);
-        fill(h,text(syncFails>=2?"正在重连":"已连接",15,LIME,true));add(h,icon(syncFails>=2?R.drawable.i_wifioff:R.drawable.i_shieldcheck,WHITE),20,20);item(hero,h,0);
+        fill(h,text(syncFails>=2?"正在重连":l.remote?"远程访问 · 只读":"已连接",15,LIME,true));add(h,icon(syncFails>=2?R.drawable.i_wifioff:R.drawable.i_shieldcheck,WHITE),20,20);item(hero,h,0);
         item(hero,one(text(l.device(),24,WHITE,true)),18);item(hero,text(l.address,14,0xffc1e4dc,false),5);
         boolean docsOnly=l.info.optBoolean("docs")&&l.info.optJSONArray("folders")!=null&&l.info.optJSONArray("folders").length()==0&&shared.isEmpty();
         if(docsOnly)item(hero,btn(R.drawable.i_notebookpen,"打开协作文档",LIME,DARK,()->show(2)),20);
-        else item(hero,btn(R.drawable.i_folderopen,l.phone()?"浏览对方文件":shared.isEmpty()?"浏览电脑文件":"选择文件发送位置",LIME,DARK,()->show(1)),20);
+        else item(hero,btn(R.drawable.i_folderopen,l.phone()?"浏览对方文件":l.remote||shared.isEmpty()?"浏览电脑文件":"选择文件发送位置",LIME,DARK,()->show(1)),20);
         item(c,hero,9);
         item(c,section("本次连接",null,null),15);
         LinearLayout list=card();
+        if(l.remote){
+            item(list,rowItem(R.drawable.i_shieldcheck,TEAL,MINT,"设备标识  "+deviceMark(l.pin.match),"仅能浏览、预览和下载电脑指定目录。不会开放手机文件或协作文档。",null),0);
+            item(c,list,0);localCard(c);
+            item(c,btn(R.drawable.i_unplug,"断开连接",WHITE,RED,this::askLeave),18);
+            item(c,pad(label("如需撤销免确认授权，断开后点「远程访问」，再点该电脑旁的删除按钮。"),6,4),10);
+            return;
+        }
         if(!l.phone()){
             item(list,rowItem(R.drawable.i_notebookpen,BLUE,SKY,"实时文本与文档",l.info.optBoolean("docs")?"可读写全部协作文档和附件":"需在电脑上单独授权",()->show(2)),0);
             line(list,70);
@@ -352,6 +366,7 @@ public final class MainActivity extends Ui {
         boolean nearbyDevice=selected!=null&&!selected.fp.isEmpty();
         Sheet s=new Sheet(nearbyDevice?"连接附近的电脑":"手动连接");
         EditText a=input("电脑地址或带指纹的完整地址",false),p=input("直连码、限时码或自定义码",true);
+        a.setSaveEnabled(false);p.setSaveEnabled(false);
         p.setFilters(new InputFilter[]{new InputFilter.LengthFilter(250)});a.setFilters(new InputFilter[]{new InputFilter.LengthFilter(250)});
         if(selected!=null)a.setText(selected.address);
         if(nearbyDevice){
@@ -366,21 +381,26 @@ public final class MainActivity extends Ui {
         Runnable go=()->{
             try{
                 String addr=a.getText().toString().trim();
+                String pass=p.getText().toString().trim();
+                if(!nearbyDevice&&(addr.startsWith(RemoteWire.PREFIX)||pass.startsWith(RemoteWire.PREFIX))){
+                    String raw=addr.startsWith(RemoteWire.PREFIX)?addr:pass;
+                    a.setText("");p.setText("");s.dismiss();remote.accept(raw);return;
+                }
                 if(nearbyDevice)addr+="#"+selected.fp;
-                Lan.Target t=Lan.Target.read(addr,p.getText().toString());
+                Lan.Target t=Lan.Target.read(addr,pass);
                 if(nearbyDevice)Lan.require(t.fingerprint.equals(selected.fp),"连接码与所选电脑不符，请核对标识");
                 Runnable begin=()->{s.dismiss();connect(t);};
                 if(t.auto)begin.run();else confirm("确认电脑标识","请在目标电脑核对标识 "+deviceMark(t.fingerprint)+" 后再发送自定义码。","已核对",begin);
             }catch(Exception e){warning.setText(Lan.describe(e));warning.setVisibility(View.VISIBLE);}
         };
-        a.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        a.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         a.setOnEditorActionListener((v,action,key)->{
             if(action==EditorInfo.IME_ACTION_NEXT||key!=null&&key.getKeyCode()==KeyEvent.KEYCODE_ENTER){
                 if(key==null||key.getAction()==KeyEvent.ACTION_DOWN)p.requestFocus();return true;
             }
             return false;
         });
-        p.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        p.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         p.setOnEditorActionListener((v,action,key)->{
             if(action==EditorInfo.IME_ACTION_DONE||key!=null&&key.getKeyCode()==KeyEvent.KEYCODE_ENTER){
                 if(key==null||key.getAction()==KeyEvent.ACTION_DOWN)go.run();return true;
@@ -399,6 +419,7 @@ public final class MainActivity extends Ui {
     }
     void scan(){startActivityForResult(new Intent(this,ScannerActivity.class),SCAN);}
     void acceptTicket(String raw){
+        if(raw.startsWith(RemoteWire.PREFIX)){remote.accept(raw);return;}
         try{
             Lan.Target t=Lan.Target.read("",raw);
             Sheet s=new Sheet("连接这台电脑？");
@@ -446,7 +467,7 @@ public final class MainActivity extends Ui {
         link=l;syncFails=0;
         if(l.nearby()&&!ConnectionService.keep(this,l))note("系统未允许保持设备连接，请让同桌留在前台");
         lastFolders=String.valueOf(l.info.optJSONArray("folders"));
-        if(!l.nearby())settings.edit().putString("address",l.address).putString("device",l.device()).apply();
+        if(!l.nearby()&&!l.remote)settings.edit().putString("address",l.address).putString("device",l.device()).apply();
         files.reset();
         if(!l.phone()){
             if(l.nearby()&&!openReturn(l,null)){leave();return;}
@@ -498,12 +519,16 @@ public final class MainActivity extends Ui {
                     if(tab==0||tab==1&&!files.inFolder())show(tab);
                     else if(tab==1&&l.phone())files.dock();
                 }
-                if(requested)note(Lan.describe(e));
+                if(requested)note(l.remote?RemoteSession.describe(e):Lan.describe(e));
             }
         });
     }
     void askLeave(){
         String extra=tasks.activeCount()>0?"进行中的传输将取消。":"";
+        if(link!=null&&link.remote){
+            confirm("断开远程连接？",extra+"已下载的文件会保留。断开不会撤销已批准的免确认授权。","断开",this::leave);
+            return;
+        }
         if(editor!=null&&editor.unsaved)extra+="尚未同步的文档修改可能丢失。";
         confirm(link!=null&&link.phone()?"断开与手机的连接？":"断开与电脑的连接？",extra+"手机文件夹将停止共享。","断开",this::leave);
     }
@@ -523,14 +548,15 @@ public final class MainActivity extends Ui {
     }
     String shareAction(){return sharedTree(link)==null?"共享手机文件夹":"管理手机共享";}
     void shareRow(LinearLayout list){
-        Lan l=link;ReturnChannel.Tree tree=sharedTree(l);
+        Lan l=link;if(l==null||l.remote)return;
+        ReturnChannel.Tree tree=sharedTree(l);
         ReturnChannel r=l.reverse;
         boolean ready=l.phone()?l.phoneShare!=null&&l.phoneShare.ready():r!=null&&r.ready;
         String desc=tree==null?"只读共享你选中的文件夹，默认关闭":(ready?"对方只读 · ":"正在开启 · ")+tree.name;
         item(list,rowItem(R.drawable.i_smartphone,TEAL,MINT,shareAction(),desc,this::phoneFolder),0);
     }
     void phoneFolder(){
-        Lan current=link;if(current==null)return;
+        Lan current=link;if(current==null||current.remote)return;
         Sheet d=new Sheet(shareAction());
         ReturnChannel.Tree tree=sharedTree(current);
         boolean active=tree!=null;
@@ -585,6 +611,7 @@ public final class MainActivity extends Ui {
         else if(tab==1&&l.phone())files.dock();
     }
     boolean openReturn(Lan l,ReturnChannel.Tree tree){
+        if(l.remote)return false;
         try{
             ReturnChannel ch=new ReturnChannel(getContentResolver(),l,tree,()->post(()->sharingChanged(l)));
             l.reverse=ch;ch.start();return true;
@@ -599,8 +626,9 @@ public final class MainActivity extends Ui {
         line(d.body,0);
         d.choice(R.drawable.i_shieldcheck,"权限和隐私",INK,()->{
             Sheet s=new Sheet("权限和隐私");
-            item(s.body,label("仅连接你确认的局域网设备。开启接收申请后，附近的同桌可以看到本机名称、地址和临时标识。扫码时使用相机，传输时使用系统文件选择器。连接码和登录凭证不会写入连接历史。"),5);
+            item(s.body,label("仅连接你确认的设备。开启接收申请后，附近的同桌可以看到本机名称、地址和临时标识。扫码时使用相机，传输时使用系统文件选择器。连接码和登录凭证不会写入连接历史。"),5);
             item(s.body,label("使用连接码时，应用记住上次连接的电脑名称和地址。附近连接不保留历史。附近连接或手机共享期间，切到后台也会保持本次连接。断开后停止共享，已下载的文件会保留。"),13);
+            item(s.body,label("远程邀请只用一次。双方都同意免确认后，本机才会加密保存独立授权。断开后可到「远程访问」撤销授权并忘记电脑。"),13);
             s.choice(R.drawable.i_settings,"打开系统权限设置",TEAL,this::systemSettings);s.show();
         });
         d.choice(R.drawable.i_lockkeyhole,"本机文件工具",INK,localTools::menu);
@@ -622,11 +650,13 @@ public final class MainActivity extends Ui {
             {"02  点一下连接","任意一端点附近设备的「连接」。两端数字一致，收到申请的一方点「确认连接」。无需输入数字。"},
             {"03  再选择文件夹","手机点「共享手机文件夹」，选好后点「共享」。对方只能查看和下载。电脑可在已连接设备上单独共享文件夹或授权协作。"},
             {"没有发现电脑？","电脑点「共享本机文件夹」，打开「连接信息」。手机点「扫一扫」，也可以粘贴直连码。最后在电脑上批准。"},
+            {"在外面访问家里的电脑","两端先加入同一个私人网络。手机点「远程访问」，扫描或粘贴电脑生成的远程邀请。首次连接由电脑确认，只能查看和下载文件。"},
             {"向电脑发送文件","电脑需给目标文件夹读写权限，这也会允许改名和删除。手机在文件或相册里选择「分享 → 同桌」，再选择可写目录。"}
         };
         for(String[] h:help)item(d.body,pairText(h[0],h[1]),14);d.show();
     }
     void docs(){
+        if(link!=null&&link.remote){show(1);return;}
         if(link!=null&&link.phone()){
             header("协作",0,"",null);LinearLayout c=body();
             LinearLayout empty=empty(R.drawable.i_notebookpen,"当前已连接安卓手机","两部手机可以相互共享文件夹，查看和下载文件。协作文档需要连接电脑。");
@@ -669,7 +699,7 @@ public final class MainActivity extends Ui {
         Uri u=d.getData();
         if(req==SCAN){String raw=d.getStringExtra("ticket");if(raw!=null&&link==null)acceptTicket(raw);return;}
         if(link==null)return;
-        if(req==UPLOAD||req==ALBUM){
+        if((req==UPLOAD||req==ALBUM)&&!link.remote){
             LinkedHashSet<Uri> picked=new LinkedHashSet<>();
             if(acceptable(u))picked.add(u);
             ClipData clip=d.getClipData();

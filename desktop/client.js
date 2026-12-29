@@ -1,6 +1,7 @@
 import {mountTables,blockFormats} from './shared/blocks.js'
 import {deviceMark,localLabel,landingNearby,requestNearby} from './nearby-ui.js'
 import {approvalView,directTicket,joinForm,sharingView,codeTimeLabel as codeTime} from './connection-ui.js'
+import {homeAccessView,homeApproval} from './home-ui.js'
 import {fileBrowser} from './file-browser.js'
 import {reconnectUpdate} from './shared/sync.js'
 import {previewer,nameDialog} from './viewer.js'
@@ -10,10 +11,10 @@ import Quill from 'quill'
 import Cursors from 'quill-cursors'
 import {QuillBinding} from 'y-quill'
 import {Awareness,applyAwarenessUpdate,encodeAwarenessUpdate} from 'y-protocols/awareness'
-import {createElement,ChevronRight,Search,ArrowRight,Wifi,ShieldCheck,Folder,File,NotebookPen,Plus,Radio,ChevronsUpDown,Users,FolderPlus,Upload,RefreshCw,CloudUpload,Pencil,Copy,Download,Trash2,FileText,LayoutGrid,List,Network,Ellipsis,Pin,Smartphone,Monitor,X,Paperclip,Image,Film,Link,Heading1,Heading2,SquareCheck,Quote,Code,Calendar,Settings,LockKeyhole,Bluetooth,ArrowDownUp,Table2,Minus,Lightbulb,ListTree,Heading3,ListOrdered,IndentIncrease,IndentDecrease} from 'lucide'
+import {createElement,House,ChevronRight,Search,ArrowRight,Wifi,ShieldCheck,Folder,File,NotebookPen,Plus,Radio,ChevronsUpDown,Users,FolderPlus,Upload,RefreshCw,CloudUpload,Pencil,Copy,Download,Trash2,FileText,LayoutGrid,List,Network,Ellipsis,Pin,Smartphone,Monitor,X,Paperclip,Image,Film,Link,Heading1,Heading2,SquareCheck,Quote,Code,Calendar,Settings,LockKeyhole,Bluetooth,ArrowDownUp,Table2,Minus,Lightbulb,ListTree,Heading3,ListOrdered,IndentIncrease,IndentDecrease} from 'lucide'
 Quill.register('modules/cursors',Cursors)
 const $=id=>document.getElementById(id)
-const glyphs={ChevronRight,Search,ArrowRight,Wifi,ShieldCheck,Folder,File,NotebookPen,Plus,Radio,ChevronsUpDown,Users,FolderPlus,Upload,RefreshCw,CloudUpload,Pencil,Copy,Download,Trash2,FileText,LayoutGrid,List,Network,Ellipsis,Pin,Smartphone,Monitor,X,Paperclip,Image,Film,Link,Heading1,Heading2,SquareCheck,Quote,Code,Calendar,Settings,LockKeyhole,Bluetooth,ArrowDownUp,Table2,Minus,Lightbulb,ListTree,Heading3,ListOrdered,IndentIncrease,IndentDecrease}
+const glyphs={House,ChevronRight,Search,ArrowRight,Wifi,ShieldCheck,Folder,File,NotebookPen,Plus,Radio,ChevronsUpDown,Users,FolderPlus,Upload,RefreshCw,CloudUpload,Pencil,Copy,Download,Trash2,FileText,LayoutGrid,List,Network,Ellipsis,Pin,Smartphone,Monitor,X,Paperclip,Image,Film,Link,Heading1,Heading2,SquareCheck,Quote,Code,Calendar,Settings,LockKeyhole,Bluetooth,ArrowDownUp,Table2,Minus,Lightbulb,ListTree,Heading3,ListOrdered,IndentIncrease,IndentDecrease}
 const glyphCache=new Map()
 function icon(name){
   if(!glyphCache.has(name)){
@@ -119,7 +120,7 @@ function codesPage(body,back){
  body.append(back)
 }
 
-const who=u=>(u.method==='nearby'?'附近连接':u.method==='cross'?'跨网段配对':u.method==='duplex'?'双向文件':u.method==='custom'?'自定义码':'限时码')+' · '+u.name+' · '+u.ip+' · '+u.id.slice(0,6)
+const who=u=>(u.method==='home'?'远程访问':u.method==='nearby'?'附近连接':u.method==='cross'?'跨网段配对':u.method==='duplex'?'双向文件':u.method==='custom'?'自定义码':'限时码')+' · '+u.name+' · '+u.ip+' · '+u.id.slice(0,6)
 function accessRows(user,scope){
  const controls={},rows=[]
  for(const f of home.info.folders){
@@ -150,6 +151,7 @@ async function command(op,args={}){
  }catch(e){alert(e.message);return false}
 }
 function notifyRequests(){
+ updateRemoteEntry()
  const list=snapshot.pending,q=list.find(item=>item.id!==muted)
  const waiting=$('waitingApproval')
  if(waiting){
@@ -180,6 +182,7 @@ function approvalDeadline(q){
 function review(q,notice=''){
  const original=detail.querySelector('.shareGuide')
  alertBox.dataset.id=q.id
+ alertBox.classList.toggle('homeApproval',q.method==='home')
  alertBox.oncancel=()=>{
   muted=q.id
   const resume=detail.querySelector('.resumeApproval')
@@ -195,11 +198,17 @@ function review(q,notice=''){
    pollSecurity()
    return
   }
+  if(q.method==='home'){
+   detail.querySelector('.homeAccess')?.refresh()
+   if(values&&!modal.open)toast(values.remember?'已允许这台设备在 30 天内免确认访问':'已允许本次只读访问')
+   return
+  }
   if(values){
    if(modal.open&&(original?.isConnected||q.method==='nearby'&&modal.dataset.view==='join'&&!pairBusy))modal.close()
    toast(q.method==='nearby'&&!Number(values.docs)&&!Object.values(JSON.parse(values.rights)).some(v=>v!=='-')?'已连接，尚未共享文件。':'已批准连接，可在「设置 → 已授权设备」修改权限')
   }
  }
+ if(q.method==='home')return homeApproval(connectionUI,alertBox,q,snapshot.config.minutes,decide)
  approvalView(connectionUI,alertBox,{...q,expire:approvalDeadline(q)},home.info.folders,accessRows(q),snapshot.config.minutes,decide,notice)
 }
 let syncingIncoming=false,checkRequestsAgain=false
@@ -236,6 +245,7 @@ async function pollSecurity(){
  if(before!==snapshot){checkRequestsAgain=true;return}
  const changed=JSON.stringify(snapshot?.users)!==JSON.stringify(data.users)
  snapshot=data;updateCodes();crossUpdate()
+ if(modal.open)detail.querySelector('.homeAccess')?.refresh()
  if(data.incoming&&!syncingIncoming){syncingIncoming=true;receiveDevices(data.incoming).catch(()=>{}).finally(()=>syncingIncoming=false)}
  const connectionChanged=data.fingerprint!==home.info.fingerprint||data.locked!==home.info.locked||
   data.codes.auto!==home.info.codes?.auto||data.codes.custom!==home.info.codes?.custom||
@@ -260,7 +270,7 @@ async function showSecurity(view='settings',id=''){
 }
 async function emergencyAction(){
  const locked=snapshot.locked
- if(!confirm(locked?'恢复共享并生成新限时码？':'断开全部连接，解除跨网段配对，停止传输，清除自定义码并锁定新连接？'))return
+ if(!confirm(locked?'恢复共享并生成新限时码？':'断开全部连接，解除跨网段配对，停止远程访问并撤销授予其他设备的信任，停止传输，清除自定义码并锁定新连接？'))return
  if(await command(locked?'unlock':'lock')){
  if(!locked){
  for(const d of [...devices.values()])if(d.base)clearDevice(d)
@@ -321,14 +331,14 @@ function renderSecurity(){
  nameRow.append(alias,saveAlias)
  const aliasBox=el('details','','aliasBox')
  aliasBox.append(el('summary','设置附近显示名称'),el('p','选填，最多 16 个字。附近的人可以看到这个名称，留空使用系统类型。'),nameRow)
- body.append(aliasBox)
+ body.append(aliasBox,button('管理远程访问','house',()=>{panel.close();remoteAccess()},'远程访问 · 管理文件夹和信任设备'))
  body.append(button('连接码管理','settings',()=>showSecurity('codes'),'连接码管理 · '+(snapshot.codes.auto?'限时码':'')+(snapshot.codes.custom?' 自定义码':'')+(!snapshot.codes.auto&&!snapshot.codes.custom?'已停用':'')),field('持码连接也需要我批准',approval),el('p',config.approval?'连接码验证后还需本机批准。请保持本机管理页打开。':'仅凭连接码即可加入。新连接按目录默认权限访问，文档需单独授权。'),
  field('授权有效期',minutes),field('访客单文件上传上限',limit),el('h3','已授权设备 · '+users.length))
  if(!users.length)body.append(el('p','暂无已授权设备'))
  for(const u of users)body.append(button('管理授权','monitor',()=>showSecurity('user',u.id),who(u)))
  body.append(el('h3','文件夹权限'))
  for(const f of home.info.folders)body.append(button(f.path,'folder',()=>showSecurity('folder',f.id),f.name))
- body.append(button('重置连接码',null,async()=>{if(confirm('立即断开全部访客、解除跨网段配对、移除自定义码并生成新限时码？')&&await command('rotate')){panel.close();share()}},'重置连接码、解除跨网段配对并断开访客'))
+ body.append(button('重置连接码',null,async()=>{if(confirm('立即断开全部访客、解除跨网段配对、停止远程访问并撤销授予其他设备的信任、移除自定义码并生成新限时码？')&&await command('rotate')){panel.close();share()}},'重置连接码、解除跨网段配对并断开访客'))
  body.append(el('h3','安全记录 · 本次运行'))
  for(const a of audit.slice(0,30))body.append(el('div',[new Date(a.time).toLocaleTimeString(),a.event,a.ip,a.id].filter(Boolean).join('  '),'logline'))
  }
@@ -339,7 +349,7 @@ function clearDevice(d){
  const unsaved=d.pending
  forgetDevice(d)
  d.closed=true;d.ws?.close();d.pending=false
- if(current===d){if(viewer.open)viewer.close();detach();$('sheet').replaceChildren();$('title').value='';$('docs').replaceChildren();modal.close()}
+ if(current===d){if(viewer.open)viewer.close();detach();$('sheet').replaceChildren();$('title').value='';$('docs').replaceChildren();if(modal.dataset.view!=='home')modal.close()}
  devices.delete(d.base);d.doc.destroy()
  if(d===home){location.reload();return}
  remember();if(current===d)selectDevice(home);else sidebar()
@@ -380,7 +390,7 @@ function updateGrants(d,next){
  d.info=next
  if(d===home&&foldersChanged&&alertBox.open){
   const pending=snapshot?.pending.find(q=>q.id===alertBox.dataset.id)
-  if(pending)review(pending,'共享文件夹已变化，请重新选择要开放的内容。')
+  if(pending&&pending.method!=='home')review(pending,'共享文件夹已变化，请重新选择要开放的内容。')
  }
  if(foldersChanged)for(const t of jobs){
   if(t.d===d&&!ended(t)&&!hasTransferAccess(t))cancel(t)
@@ -443,7 +453,7 @@ function packet(d,n,b){
 }
 function connect(d){
  if(d.closed||devices.get(d.base)!==d)return
- const ws=d.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+d.base+'/sync/'+d.info.room);ws.binaryType='arraybuffer'
+ const ws=d.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+d.base+'/sync/'+d.info.room+(d.info.remote?'?files=1':''));ws.binaryType='arraybuffer'
  ws.onclose=()=>{
  if(d.closed||d.ws!==ws)return
  d.reload=(d.reload||0)+1
@@ -464,7 +474,12 @@ function connect(d){
  if(d.closed||d.ws!==ws||devices.get(d.base)!==d)return
  d.retries=0
  if(typeof data==='string'){
- if(data==='limited'){d.ready=true;state(d,'已连接');if(current===d&&mode==='files')fileButtons()}
+ if(data==='limited'){
+  d.ready=true
+  // Remote file-only sessions never receive a collaboration headcount.
+  if(d.info.remote)d.count='远程访问'
+  state(d,'已连接');if(current===d&&mode==='files')fileButtons()
+ }
  if(data==='files'&&current===d&&mode==='files')refresh(true)
  if(data==='folders')reloadFolders(d)
  if(data==='requests'&&d===home&&d.info.host)pollSecurity()
@@ -504,7 +519,7 @@ window.onbeforeunload=e=>{
 const modal=$('modal'),detail=$('detail')
 function dialog(title,...nodes){
  $('close').textContent='关闭'
- modal.dataset.view=title==='连接信息'?'share':title==='连接其他设备'?'join':''
+ modal.dataset.view=title==='连接信息'?'share':title==='连接其他设备'?'join':title==='远程访问'?'home':''
  detail.dataset.share=title==='连接信息'?'yes':'no'
  const heading=el('h2',title)
  heading.id='modalTitle'
@@ -515,7 +530,7 @@ function dialog(title,...nodes){
 }
 $('close').onclick=()=>modal.close()
 modal.addEventListener('close',()=>{
- if(!modal.open&&['share','join'].includes(modal.dataset.view))detail.replaceChildren()
+ if(!modal.open&&['share','join','home'].includes(modal.dataset.view))detail.replaceChildren()
 })
 function share(mode='phone'){
  const d=home.info.host?home:current,info=d.info,nodes=[]
@@ -613,7 +628,7 @@ function manage(f){
  button('取消','x',async()=>{modal.close();await request(home,'remove',{fid:f.id},'');await reloadFolders(home)},'取消共享'))
 }
 function remember(){
- try{sessionStorage.peers=JSON.stringify([...devices.values()].filter(d=>d.base&&!d.info.reverse).map(d=>[d.base,d.addr,d.grant]))}
+ try{sessionStorage.peers=JSON.stringify([...devices.values()].filter(d=>d.base&&!d.info.reverse&&!d.info.remote).map(d=>[d.base,d.addr,d.grant]))}
  catch{toast('无法保存设备记录，刷新后请重新连接')}
 }
 function rememberedPeers(){
@@ -677,7 +692,7 @@ function crossBox(connect){
    create.disabled=!snapshot.urls.length
    const input=el('input','')
    input.id='crossInput';input.type='password';input.autocomplete='off';input.maxLength=110;input.placeholder='粘贴对方的跨网段配对码'
-   content.append(el('p','仅首次需要。只绑定一台电脑，之后自动发现。配对码 10 分钟有效，请私下传递。'),
+   content.append(el('p','仅适用于本来就能互访的两个内网。外出访问请用「远程访问」。可绑定一台电脑，配对码 10 分钟有效，请私下传递。'),
     el('strong','接光猫的电脑'),picker,create,
     el('strong','接路由器的电脑'),input,action('crossJoin','保存配对',async()=>{
      await api('join',{}, {'X-Cross-Code':input.value.trim()});input.value=''
@@ -731,6 +746,55 @@ function watchNotices(){
  ws.onmessage=event=>{if(event.data==='requests')pollSecurity()}
  ws.onclose=()=>{if(ws===notices&&!home.info.ok)setTimeout(watchNotices,3500)}
 }
+function updateRemoteEntry(){
+ const remote=snapshot?.homeAccess
+ for(const entry of document.querySelectorAll('.remoteEntry')){
+  const status=remote?.enabled?(!remote.online?'已暂停':remote.count?remote.count+' 台':'已开启'):''
+  entry.dataset.status=status
+  entry.title=status?'远程访问 · '+status:'通过私人网络访问家里电脑'
+  entry.setAttribute('aria-label','远程访问')
+  entry.setAttribute('aria-description',entry.title)
+ }
+}
+// The local service owns the credentials. Do not put remote peers in the
+// normal resume list or leave a live session after a browser refresh.
+window.addEventListener('pagehide',()=>{
+ for(const d of devices.values())if(d.info.remote&&d.base){
+  fetch(url(home,'disconnect',{id:d.base.split('/').pop()}),{
+   method:'POST',headers:{'X-LanPad':'1','X-Admin':admin},keepalive:true
+  }).catch(()=>{})
+ }
+})
+async function attachRemote({id,addr,saved},active,signal){
+ const base='/peer/'+id
+ let claimed=false
+ try{
+  if(!active())return
+  const info=await request({base},'info',{},undefined,{},signal)
+  if(!info.ok||!info.remote||info.reverse||info.docs||info.folders?.length!==1||info.folders[0]?.write!==false)
+   throw Error('无法确认远程文件夹的只读权限，请重新连接。')
+  if(!active())return
+  const existing=[...devices.values()].find(d=>d.info.remote&&d.addr===addr&&d.base!==base)
+  if(existing)await dropDevice(existing)
+  if(!active())return
+  const d=devices.get(base)||makeDevice(info,base,addr)
+  claimed=true
+  modal.close();showMain();selectDevice(d)
+  toast(saved?'已连接，下次可在「远程访问」直接进入。':'已连接，仅能查看和下载对方指定的文件夹。')
+ }finally{
+  if(!claimed)await request(home,'disconnect',{id},'').catch(()=>{})
+ }
+}
+function remoteAccess(ticket=''){
+ if(pairBusy||!home.info.host)return
+ const api=(op,data,headers,signal)=>request(home,'home-access',{op,...data},'',headers,signal)
+ const content=homeAccessView(connectionUI,{modal,close:$('close'),api,attachRemote,ticket,
+  changed:pollSecurity,localName:home.info.device})
+ dialog('远程访问',content)
+ content.start()
+ if(snapshot)notifyRequests()
+}
+$('remoteAccess').onclick=()=>remoteAccess()
 function pair(preset){
  if(pairBusy)return
  let waiting=false
@@ -747,6 +811,11 @@ function pair(preset){
  if(!cross&&!nearby){
  const choice=ui.selected()
  let supplied=code.value.trim(),directTarget=''
+ if(supplied.includes('LPH1|')||address.value.includes('LPH1|')){
+  const remote=supplied.includes('LPH1|')?supplied:address.value.trim()
+  code.value=address.value=''
+  return remoteAccess(remote)
+ }
  if(supplied.startsWith('LP54|')){
   const box=$('crossBox'),input=$('crossInput')
   if(box)box.open=true
@@ -815,7 +884,7 @@ function pair(preset){
 }
 $('pair').onclick=pair;$('add').onclick=()=>addRoot()
 function sidebar(){
- $('controls').hidden=$('pair').hidden=!home.info.host
+ $('controls').hidden=$('pair').hidden=$('remoteAccess').hidden=!home.info.host
  $('space').textContent=home.info.host?'连接与共享':home.info.device
  $('roots').replaceChildren();$('device').replaceChildren()
  for(const d of devices.values()){
@@ -883,7 +952,7 @@ async function init(){
  settingsButton.hidden=false;pollSecurity();setInterval(pollSecurity,1800)
  for(const [base,addr,grant] of rememberedPeers())try{
   const data=await request({base},'info',{},undefined,{},AbortSignal.timeout(6000))
-  if(data.ok&&!devices.has(base))makeDevice(data,base,addr).grant=grant
+  if(data.ok&&!data.remote&&!devices.has(base))makeDevice(data,base,addr).grant=grant
  }catch{}
  remember()
  }
@@ -899,6 +968,7 @@ async function init(){
   )
   icons(entry)
   $('setup').onclick=()=>showSecurity()
+  $('homeAccess').onclick=()=>remoteAccess()
   $('create').onclick=()=>addRoot()
   $('join').onclick=()=>pair()
   const waiting=button('查看未处理的连接请求','users',null,'查看未处理的连接请求')
@@ -1071,7 +1141,7 @@ function saveProgress(){
 window.addEventListener('pagehide',()=>{if(progressTimer)checkpoint()})
 function checkpoint(){
  clearTimeout(progressTimer);progressTimer=0
- const saved=jobs.filter(t=>!ended(t)&&t.sink&&!t.browser).map(t=>{
+ const saved=jobs.filter(t=>!ended(t)&&t.sink&&!t.browser&&!t.d?.info.remote).map(t=>{
  const {id,base,fid,dir,source,kind,name,label,total,wire,action,done,remote,sample,etag,started}=t
  const header=t.head?(t.header??=btoa(String.fromCharCode(...t.head))):''
  return {id,base,fid,dir,source,kind,name,label,total,wire,action,done,remote,sample,etag,started,header}

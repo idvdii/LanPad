@@ -1,7 +1,7 @@
 {
   "name": "lanpad-desktop",
-  "version": "5.6.0-rc.4",
-  "lanpadBuild": 50594,
+  "version": "5.6.0-rc.5",
+  "lanpadBuild": 50595,
   "description": "同桌 · 局域网共享文件与文档协作",
   "private": true,
   "main": "shell.cjs",

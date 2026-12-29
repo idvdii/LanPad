@@ -1,8 +1,8 @@
-# 同桌 LanPad 安卓端构建 · 5.6.0-rc.4
+# 同桌 LanPad 安卓端构建 · 5.6.0-rc.5
 
-从完整源码根目录运行以下命令。构建脚本结束后会返回调用目录，失败时也会恢复，便于接着运行验证和跨端测试。手机在 Android 12 及以上可[直接连接电脑或安卓手机](../docs/附近设备互连.md)。Android 8 至 11 仍可用二维码、直连码和手动方式连接电脑。
+Android 12 及以上可[直接连接电脑或安卓手机](../docs/附近设备互连.md)。Android 8 至 11 仍可用二维码、直连码和手动方式连接电脑。要从外地只读访问家里电脑，先让两端加入同一个私人网络，再按[安卓远程访问说明](../docs/远程访问-安卓.md)完成首次配对。
 
-以下命令均从包含 `android` 和 `desktop` 的**完整源码根目录**执行。在 Windows 上使用 PowerShell 7。每个 PowerShell 脚本都用 `pwsh -File` 启动，避免脚本内的目录切换影响下一步。
+以下命令均从包含 `android` 和 `desktop` 的**完整源码根目录**执行。在 Windows 上使用 PowerShell 7。示例用 `pwsh -File` 启动各脚本。构建脚本结束后会返回调用目录，失败时也会恢复，便于接着运行验证和跨端测试。
 
 ## 准备工具
 
@@ -14,14 +14,14 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 ```
 
-[清单](app/AndroidManifest.xml)指定版本名 `5.6.0-rc.4`、版本号 `50594`、最低 API 26、目标 API 37。工程附带 `app/lib/` 中的 JAR 与 `app/assets/` 中的离线网页和许可。只改 Java 或 Android 原生资源时，有上述本地工具即可编译，无需 Gradle、Node.js 或联网。
+[清单](app/AndroidManifest.xml)指定版本名 `5.6.0-rc.5`、版本号 `50595`、最低 API 26、目标 API 37。上一版 `5.6.0-rc.4` 的版本号为 `50594`。工程附带 `app/lib/` 中的 JAR 与 `app/assets/` 中的离线网页和许可。只改 Java 或 Android 原生资源时，有上述本地工具即可编译，无需 Gradle、Node.js 或联网。
 
 ## 附近连接的依赖
 
 - [OkHttp TLS 4.12.0](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-tls/4.12.0/) 与现有 OkHttp 版本一致。`app/lib/okhttp-tls.jar` 用于创建当前设备的临时证书。SHA-256 为 `969896cca029c2bb436cbdf7dc325de0f27e5629e246f3920c9b6c2f6be63af4`。许可同时记录在 [notice.txt](app/licenses/notice.txt) 与[离线许可页](app/assets/licenses.txt)。
 - 免扫码的核对数字依赖 Android 12 起提供的 [SSLSockets API](https://developer.android.com/reference/android/net/ssl/SSLSockets)。缺少可用接口时不降级为无核对连接。
 - 手机停留在「设备」页时使用 [Wi-Fi 组播锁](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock)。设备确认连接后和打开目录共享期间使用 [connectedDevice 类型前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)。两者生命周期独立，断开后结束连接服务。
-- [双手机与电脑联调](../desktop/tests/README.md#9-手机与电脑手机与手机)使用两台专用 Android 15 模拟器。仅联调电脑时会单独编译 `qa/VirtualLan.java`，它不属于应用源码。
+- [双手机与电脑的附近连接联调](../desktop/tests/README.md#9-手机与电脑手机与手机)使用两台专用 Android 15 模拟器。仅手机和电脑的附近连接测试会单独编译 `qa/VirtualLan.java`，它不属于应用源码。双手机和远程访问测试都不需要这个转接程序。
 
 ## 并排试用
 
@@ -41,7 +41,20 @@ pwsh -File ./android/qa/preview.ps1
 
 [试用脚本](qa/preview.ps1)首次运行时自动生成本地测试密钥，口令在脚本中公开，仅用于试用。它不会读取正式签名材料。试用包可以和正式包同时安装。若重新生成了试用密钥，旧试用包通常无法直接覆盖升级，请先保留需要的试用数据。
 
-[JVM 检查](qa/run.ps1)默认只需 JDK，覆盖文件名、排序、搜索、任务状态、文档同步、读取范围、文本分页、局域网协议和申请限流。加 `-PhoneShare` 会使用 SDK 生成当前资源索引、重新编译 Java 源码，再检查只读共享的路径、分段读取及撤权。该组不运行 Android 系统，真正的文件夹授权与下载另见[双模拟器测试](../desktop/tests/README.md)。`-Benchmark` 额外比较 20,000 个条目上的连续 8 次查询。该结果不含建索引、网络或手机绘制时间。
+[JVM 检查](qa/run.ps1)默认只需 JDK。本版默认运行 385 项，加 `-PhoneShare` 后共 **446 项**，本轮全部通过。
+
+| 检查 | 项数 | 覆盖范围 |
+| --- | ---: | --- |
+| 基础功能 | 103 | 文件名、排序、搜索、任务状态、文档同步、读取范围与文本分页 |
+| 附近连接 | 99 | 局域网协议、设备识别与申请限流 |
+| [远程邀请与授权](qa/RemoteWireChecks.java) | 183 | 私网地址、固定端口、邀请格式、授权期限、只读目录范围和保存记录 |
+| 手机共享，需 `-PhoneShare` | 61 | 使用 SDK 生成当前资源索引并重编译 Java 源码，再检查只读共享路径、分段读取及撤权 |
+
+`-Benchmark` 额外比较 20,000 个条目上的连续 8 次查询，不计入检查项数。该结果不含建索引、网络或手机绘制时间。上述检查不启动 Android 系统。
+
+## Android 15 模拟器联调
+
+本版另用专用模拟器和试用 APK 完成[远程访问联调](../desktop/tests/android-home.cjs)与[双手机五组复测](../desktop/tests/android-nearby.cjs)。远程联调从系统图片选择器读取桌面生成的二维码，检查双方确认、只读下载、重启应用后重连以及撤销授权。双手机通过虚拟 Wi-Fi 检查原有的互连与文件共享。详见[安卓远程访问验收记录](../docs/远程访问-安卓.md#android-15-模拟器验收)和[双模拟器准备步骤](../desktop/tests/README.md#9-手机与电脑手机与手机)。
 
 ## 使用正式包名
 
@@ -90,6 +103,7 @@ npm --prefix ./android/app/editor run build
 - 分别验证最低支持系统、常用版本和目标系统的全新安装与同签名升级。检查相机、局域网和通知权限拒绝后的提示、重新授权及取消连接。
 - 用隔离目录检查授权、撤销、网络中断与传输重试。Android 8、9 保存位置选择停留超过 10 秒后再继续，检查中断、重新选址和目标文件内容。
 - 使用中文文件名、空文件和跨分块样本，逐字节或用 SHA-256 比对传输前后的副本。检查系统分享进入应用后的确认及分享目标。
+- 用实体手机和电脑完成首次远程配对，再让手机切到移动数据并保持私人组网连接。复核无人值守重连、只读下载、断网恢复、电脑撤销后无法重连，以及手机显示的授权到期时间。
 - 测试系统 WebView 中的输入法、协作与媒体预览。升级 OkHttp 或 Okio 后，重点复查[反向共享](app/src/cn/lanpad/mobile/ReturnChannel.java)的完整下载、范围读取和停止共享，该模块使用了 OkHttp 的内部 HTTP/2 接口。
 
 以上项目用于发布前验收。已验证的范围见[验证记录](../docs/验证记录.md)。

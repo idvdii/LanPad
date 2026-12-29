@@ -1,7 +1,7 @@
 {
   "name": "lanpad-phone-editor",
   "private": true,
-  "version": "5.6.0-rc.4",
+  "version": "5.6.0-rc.5",
   "scripts": { "build": "node bundle.cjs", "check": "node bundle.cjs --check" },
   "dependencies": {
     "esbuild": "0.28.2",

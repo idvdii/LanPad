@@ -75,7 +75,11 @@
   </article>
 </section>
 <template id="start">
-  <div class="entryTop"><h2>开始使用</h2><button id="setup" title="设置" aria-label="设置"><i data-lucide="settings"></i></button></div>
+  <div class="entryTop">
+    <h2>开始使用</h2>
+    <button id="homeAccess" class="remoteEntry" title="通过私人网络访问家里电脑"><i data-lucide="house"></i>远程访问</button>
+    <button id="setup" title="设置" aria-label="设置"><i data-lucide="settings"></i></button>
+  </div>
   <button class="entryAction primary" id="create">
     <i data-lucide="folder-plus"></i><span><strong>共享本机文件夹</strong><small>选择目录后，也可用手机扫码加入</small></span><i data-lucide="arrow-right"></i>
   </button>
@@ -94,6 +98,7 @@
         <button id="add" title="共享本机文件夹"><i data-lucide="folder-plus"></i></button>
       </div></div>
       <button id="pair" title="连接其他设备"><i data-lucide="network"></i>连接其他设备</button>
+      <button id="remoteAccess" class="remoteEntry" title="远程访问" hidden><i data-lucide="house"></i>远程访问</button>
       <div id="roots"></div>
       <div class="label">协作空间<button id="new" title="新建文档"><i data-lucide="plus"></i></button></div>
       <select id="device" title="切换协作设备" aria-label="切换协作设备"></select>

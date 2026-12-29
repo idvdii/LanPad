@@ -33,6 +33,7 @@ run('editor-sync.cjs')
 run('server-regression.cjs')
 run('nearby-regression.cjs')
 run('phone-nearby.cjs')
+run('home-access.cjs')
 if(ui){
  const phone=path.join(root,'android/app/editor')
  if(!process.env.LANPAD_PHONE_ASSETS&&fs.existsSync(path.join(phone,'bundle.cjs'))){
@@ -44,7 +45,7 @@ if(ui){
   assert(fs.existsSync(path.join(samples,name)),'Generate sample files first. See desktop/tests/README.md.')
  }
  run('build.cjs',project)
- for(const suite of ['files','workspace','onboarding','nearby-ui','transfers','preview','grid','cross-ui','editor-preview','editor-phone']){
+ for(const suite of ['files','workspace','onboarding','nearby-ui','home-ui','transfers','preview','grid','cross-ui','editor-preview','editor-phone']){
   console.log('Running '+suite)
   run(suite+'.cjs')
  }
